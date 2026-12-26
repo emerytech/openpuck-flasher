@@ -20,9 +20,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run test:ui && npm run test:inspect && npm run test:pairing
+      - run: npm run test:ui && npm run test:inspect && npm run test:pairing && npm run test:advanced
         if: runner.os != 'Linux'
-      - run: xvfb-run --auto-servernum sh -c 'npm run test:ui && npm run test:inspect && npm run test:pairing'
+      - run: xvfb-run --auto-servernum sh -c 'npm run test:ui && npm run test:inspect && npm run test:pairing && npm run test:advanced'
         if: runner.os == 'Linux'
       - run: npm run dist
         env:

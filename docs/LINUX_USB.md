@@ -33,3 +33,17 @@ This rule is scoped to that Valve controller model; do not grant access to all
 hidraw devices. Native pairing was verified on SteamOS 3.9.5 using its existing access rules.
 If the kernel omits the HID serial, connect only one controller of that model;
 the utility reads its USB serial and verifies it against a direct controller reply.
+
+## Advanced pairing
+
+This section uses hidraw for the receiver as well as for wired controllers.
+If the active user cannot open the receiver, check its ID with `lsusb` and add
+only the matching line below to the same rules file. Reload and reconnect.
+
+```udev
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1305", TAG+="uaccess"
+```
+
+Close Steam and other configuration tools. An official Valve receiver can
+provide HID pairing features without supporting OpenPuck firmware operations.

@@ -9,6 +9,7 @@ const fs = require('node:fs/promises');
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));
     await page.waitForFunction(()=>document.querySelector('#version').textContent.includes('2.0.0'));
     assert.equal(await page.locator('#flash').isDisabled(),true);
+    assert.equal(await page.locator('input[value=latest]').isChecked(),true);
     await page.screenshot({path:'qa/flash-mac.png',fullPage:true});
     await page.locator('input[value=local]').check();
     await page.waitForFunction(()=>!document.querySelector('#choose').hidden);

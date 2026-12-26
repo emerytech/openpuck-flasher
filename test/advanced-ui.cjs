@@ -1,0 +1,89 @@
+const { _electron: electron } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const fakeHid = require('./fake-hid.cjs');
+
+(async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'openpuck-advanced-'));
+  const app = await electron.launch({ args: ['.', '--user-data-dir=' + profile] });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(9000);
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('hid-selection');
+      ipcMain.handle('hid-selection', () => ({ value: {} }));
+    });
+    await page.evaluate('window.fixture=(' + fakeHid.toString() + ')()');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'hid', {
+        value: {
+          async requestDevice({ filters }) {
+            return filters[0].productId === 0x1304 ? window.fixture.puck : [window.fixture.pad];
+          },
+        },
+      });
+    });
+    await page.locator('#inspect-tab').click();
+    await page.locator('#advanced summary').click();
+    await page.locator('#add-receiver').click();
+    const cards = page.locator('.bond-card');
+    await cards.filter({ hasText: 'Wireless controller AIRPAD' }).waitFor();
+    assert.equal(await page.locator('#pair-select select').count(), 0);
+    await page.locator('#add-controller').click();
+    const pad = cards.filter({ hasText: 'USB controller WIRED' });
+    await pad.waitFor();
+    assert.equal(await cards.count(), 3);
+    await page.locator('#advanced').evaluate((n) => n.scrollIntoView());
+    if (process.env.PUCK_QA) await page.locator('#advanced').screenshot({ path: 'qa/desktop-advanced.png' });
+    const backupCount = () => fs.readdirSync(path.join(profile, 'pairing-backups')).length;
+    const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+    const status = async (text) =>
+      page.waitForFunction((t) => document.querySelector('#advanced-status').textContent.includes(t), text);
+    const accept = () => page.once('dialog', (dialog) => dialog.accept());
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await button(pad, 'Forget').click();
+    assert.equal(await page.evaluate(() => window.fixture.writes.length), 0);
+    await pad.locator('input').fill('Original');
+    accept();
+    await button(pad, 'Rename').click();
+    await status('Name verified');
+    assert.equal(await pad.locator('input').inputValue(), 'Original');
+    await page
+      .getByLabel('Controller slot', { exact: true })
+      .selectOption({ label: 'USB controller WIRED · slot 2' });
+    await page.getByLabel('Receiver slot', { exact: true }).selectOption({ label: 'Receiver PUCK · slot 4' });
+    accept();
+    await button(page, 'Pair selected slots').click();
+    await status('Both slots verified');
+    accept();
+    await button(pad, 'Swap slots').click();
+    await status('Slots verified');
+    assert.deepEqual(await pad.locator('input').evaluateAll((ns) => ns.map((n) => n.value)), [
+      'PUCK',
+      'Original',
+    ]);
+    accept();
+    await button(pad, 'Forget').first().click();
+    await status('Slot cleared');
+    accept();
+    await button(pad, 'Move to empty slot').click();
+    await status('Slots verified');
+    assert.equal(await pad.locator('input').inputValue(), 'Original');
+    assert.equal(backupCount(), 5);
+    await page.locator('#advanced summary').click();
+    await page.waitForFunction(
+      () => !window.fixture.pad.opened && !window.fixture.puck.some((d) => d.opened),
+    );
+    console.log(
+      'PASS simulated desktop discovery, cancellation, rename, slot selection, swap, forget, move, backups, cleanup',
+    );
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

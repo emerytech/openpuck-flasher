@@ -39,7 +39,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
     await page.waitForFunction(()=>!document.querySelector('#bootloader').disabled);
     await page.locator('#bootloader').click();
     await page.waitForFunction(()=>!document.querySelector('#flash-view').hidden);
-    const reinstall=await page.evaluate(()=>window.flasher.state());assert.equal(reinstall.mode,'pinned');assert.equal(reinstall.auto,false);assert.equal(reinstall.phase,'idle');
+    const reinstall=await page.evaluate(()=>window.flasher.state());assert.equal(reinstall.mode,'latest');assert.equal(reinstall.auto,false);assert.equal(reinstall.phase,'idle');
     console.log('Simulated inspector passed: status, timed check, latest comparison, rumble command, bootloader handoff; no flash performed.');
   } finally {await app.close();fs.rmSync(profile,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

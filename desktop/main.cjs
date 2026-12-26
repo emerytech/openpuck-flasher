@@ -7,7 +7,7 @@ const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let win, localFile, hidSelection, pairing = false, busy = false, scanning = false;
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-let state = { boards: [], phase: 'idle', progress: 0, count: 0, log: [], auto: false, mode: 'pinned', selected: '', platform: process.platform, version: app.getVersion() };
+let state = { boards: [], phase: 'idle', progress: 0, count: 0, log: [], auto: false, mode: 'latest', selected: '', platform: process.platform, version: app.getVersion() };
 const attempted = new Set();
 const uiURL = pathToFileURL(path.join(__dirname, 'ui/index.html')).href;
 function emit() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
@@ -72,16 +72,19 @@ if (primaryInstance) app.whenReady().then(() => {
   const trusted = details => details.requestingUrl?.startsWith(uiURL) || ['file://', 'file:///'].includes(details.securityOrigin);
   ses.setPermissionCheckHandler((contents, permission, origin, details) => contents === win?.webContents && ['usb', 'hid'].includes(permission) && trusted(details));
   ses.setPermissionRequestHandler((contents, permission, callback) => callback(contents === win?.webContents && ['usb', 'hid'].includes(permission)));
-  ses.setDevicePermissionHandler(details => details.origin === 'file://' && details.device.vendorId === 0x28de && ((details.deviceType === 'usb' && details.device.productId === 0x1304) || (details.deviceType === 'hid' && [0x1301,0x1302,0x1303,0x1205].includes(details.device.productId))));
+  ses.setDevicePermissionHandler(details => details.origin === 'file://' && details.device.vendorId === 0x28de && ((details.deviceType === 'usb' && details.device.productId === 0x1304) || (details.deviceType === 'hid' && [0x1301,0x1302,0x1303,0x1205,0x1304,0x1305].includes(details.device.productId))));
   ses.on('select-hid-device', async (event, details, callback) => {
     event.preventDefault(); hidSelection = null;
-    const allowed = details.deviceList.filter(d => d.vendorId === 0x28de && [0x1301,0x1302,0x1303,0x1205].includes(d.productId) && !/puck|dongle/i.test(d.name));
+    const allowed = details.deviceList.filter(d => d.vendorId === 0x28de &&
+      ([0x1304,0x1305].includes(d.productId) || ([0x1301,0x1302,0x1303,0x1205].includes(d.productId) && !/puck|dongle/i.test(d.name))));
     const resolved = await Promise.all(allowed.map(async d => ({...d, serialNumber: d.serialNumber || (process.platform === 'linux' ? await core.linuxControllerSerial(d.productId).catch(()=>null) : null)})));
-    const candidates = resolved.filter(d => d.serialNumber);
-    const devices = [...new Map(candidates.map(d => [d.serialNumber, d])).values()];
+    // Linux can omit a HID serial. The receiver is identified again via
+    // report 2 before use. Keep distinct picker IDs in that case.
+    const candidates = resolved.filter(d => d.serialNumber || [0x1304,0x1305].includes(d.productId));
+    const devices = [...new Map(candidates.map(d => [d.serialNumber || d.deviceId, d])).values()];
     if (!devices.length) { callback(''); return; }
     let index = 0;
-    if (devices.length > 1) index = (await dialog.showMessageBox(win, {message:'Choose the USB-connected controller to pair',buttons:[...devices.map(d => `${d.name} · ${d.serialNumber}`),'Cancel'],cancelId:devices.length})).response;
+    if (devices.length > 1) index = (await dialog.showMessageBox(win, {message:'Choose a receiver or controller',buttons:[...devices.map(d => `${d.name} · ${d.serialNumber || d.deviceId}`),'Cancel'],cancelId:devices.length})).response;
     const chosen = devices[index];
     if (!chosen) { callback(''); return; }
     hidSelection = {serial:chosen.serialNumber, productId:chosen.productId, name:chosen.name};

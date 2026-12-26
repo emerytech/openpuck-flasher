@@ -13,30 +13,44 @@
   }
   function plan(puckSerial, controllerSerial, puckBonds, controllerBonds, random) {
     serialBytes(puckSerial); serialBytes(controllerSerial);
-    const p = puckBonds.find(b=>b.used && serial(b.record.slice(8)) === controllerSerial) || puckBonds.find(b=>!b.used);
-    const c = controllerBonds.find(b=>b.used && serial(b.record.slice(8)) === puckSerial) || controllerBonds.find(b=>!b.used);
+    const matches = puckBonds.flatMap(p => controllerBonds
+      .filter(c => p.used && c.used && equal(p.record.slice(0,8), c.record.slice(0,8))).map(c => [p,c]));
+    if (matches.length > 1) throw new Error('Multiple matching records. Review Advanced pairing.');
+    function existing(rows, id) {
+      const found = rows.filter(r => r.used && serial(r.record.slice(8)) === id);
+      if (found.length > 1) throw new Error('Ambiguous pairing names. Review Advanced pairing.');
+      return found[0] || rows.find(r => !r.used);
+    }
+    const [p,c] = matches[0] || [existing(puckBonds, controllerSerial), existing(controllerBonds, puckSerial)];
+    if (!matches.length && p?.used && c?.used) throw new Error('Conflicting pairing records. Review Advanced pairing.');
     if (!p) throw new Error('All four puck slots are occupied. No existing pairing was changed.');
     if (!c) throw new Error('Both controller slots are occupied. No existing pairing was changed. Choose a slot to replace in Steam, or use another controller.');
     const key = c.used ? c.record.slice(0,8) : p.used ? p.record.slice(0,8) : Array.from(random);
     if (key.length !== 8 || key.every(x=>x===0)) throw new Error('Invalid pairing key.');
-    return {puckSerial,controllerSerial,puckSlot:p.slot,controllerSlot:c.slot,puckRecord:[...key,...serialBytes(controllerSerial)],controllerRecord:[...key,...serialBytes(puckSerial)],beforePuck:p.record,beforeController:c.record};
+    return {puckSerial,controllerSerial,puckSlot:p.slot,controllerSlot:c.slot,puckRecord:p.used?p.record:[...key,...serialBytes(controllerSerial)],controllerRecord:c.used?c.record:[...key,...serialBytes(puckSerial)],beforePuck:p.record,beforeController:c.record};
   }
   async function bounded(promise) {
     let timer;
     try { return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Controller command timed out. Close Steam and reconnect the controller.')),4000);})]); }
     finally {clearTimeout(timer);}
   }
-  async function command(device, opcode, payload = [], read = false) {
+  async function command(device, opcode, payload = [], read = false, rid = 1) {
     if (payload.length > 61) throw new Error('Controller command is too long.');
     const data = new Uint8Array(63); data[0]=opcode;data[1]=payload.length;data.set(payload,2);
-    for (let attempt=0;attempt<(read?3:1);attempt++) {
-      await bounded(device.sendFeatureReport(1,data));
+    const relay = rid === 1 && [0x1304,0x1305].includes(device.productId);
+    let armed = false;
+    for (let attempt=0;attempt<(read?(relay?25:3):1);attempt++) {
+      if (!armed) await bounded(device.sendFeatureReport(rid,data));
+      armed = true;
       await pause(30);
       if (!read) return;
-      const response = await bounded(device.receiveFeatureReport(1));
+      let response;
+      try { response = await bounded(device.receiveFeatureReport(rid)); }
+      catch (e) { if (relay && e.name === 'NetworkError') continue; throw e; }
       const bytes = new Uint8Array(response.buffer,response.byteOffset,response.byteLength);
-      const offset = bytes[0] === opcode ? 0 : bytes[0] === 1 && bytes[1] === opcode ? 1 : -1;
+      const offset = bytes[0] === opcode ? 0 : bytes[0] === rid && bytes[1] === opcode ? 1 : -1;
       if (offset >= 0 && bytes.length >= offset+2 && bytes[offset+1] <= bytes.length-offset-2) return bytes.slice(offset+2,offset+2+bytes[offset+1]);
+      if (bytes.slice(bytes[0] === rid ? 1 : 0).some(Boolean)) armed = false;
     }
     throw new Error('Unexpected controller reply. Close Steam and reconnect the controller.');
   }
@@ -45,7 +59,7 @@
     const result=[];
     for (let slot=0;slot<2;slot++) {
       const response=await command(device,0xed,keyName(slot),true);
-      if (response.length !== 0 && (response.length < 8 || response.length > 24)) throw new Error('Unrecognized controller bond record. Pairing stopped.');
+      if (response.length !== 0 && response.length !== 24) throw new Error('Unrecognized controller bond record. Pairing stopped.');
       const record=new Uint8Array(24);record.set(response);
       result.push({slot,used:record.slice(0,8).some(x=>x!==0),record:Array.from(record)});
     }
@@ -53,10 +67,15 @@
   }
   async function writeSetting(device, key, value) {
     await command(device,0xee,[...key,...value]);
+    await pause(60);
     await command(device,0xef,key);
+    await pause(100);
     const readBack=await command(device,0xed,key,true);
-    const normalized=new Uint8Array(value.length);if(readBack.length>normalized.length)throw new Error('Controller verification returned unexpected data.');normalized.set(readBack);
+    const normalized=new Uint8Array(value.length);if(readBack.length!==value.length && !(readBack.length===0 && value.every(x=>!x)))throw new Error('Controller verification returned unexpected data.');normalized.set(readBack);
     if (!equal(Array.from(normalized),Array.from(value))) throw new Error('Controller pairing read-back did not match. Stop and reconnect before retrying.');
+  }
+  function sameTable(a,b) {
+    return a.length===b.length && a.every((row,i)=>row.used===b[i].used && equal(row.record,b[i].record));
   }
   function attach(transport) {
     let controller, prepared, busy=false, paired=false;
@@ -97,14 +116,18 @@
         await window.flasher.pairLock(true);locked=true;
         const identity=transport.identity();if(identity?.serial!==prepared.puckSerial)throw new Error('The connected puck changed. Find the controller again.');
         const freshPuck=bonds(await transport.getBonds()),freshController=await readController(controller);
-        if(!equal(freshPuck[prepared.puckSlot].record,prepared.beforePuck)||!equal(freshController[prepared.controllerSlot].record,prepared.beforeController))throw new Error('A pairing slot changed. Read the devices again before pairing.');
+        if(serial((await command(controller,0xae,[1],true)).slice(1)) !== prepared.controllerSerial ||
+          !sameTable(freshPuck,prepared.backup.puckBonds) || !sameTable(freshController,prepared.backup.controllerBonds))throw new Error('A pairing slot changed. Read the devices again before pairing.');
         await window.flasher.backupPairing(prepared.backup);
         status('Saving pairing records. Keep both USB cables connected…');
-        await transport.send([0x0d,prepared.puckSlot,1,...prepared.puckRecord]);wrote=true;
+        wrote=true;await transport.send([0x0d,prepared.puckSlot,1,...prepared.puckRecord]);
         const check=bonds(await transport.getBonds());
-        if(!check[prepared.puckSlot].used||!equal(check[prepared.puckSlot].record,prepared.puckRecord))throw new Error('Puck pairing read-back did not match.');
+        freshPuck[prepared.puckSlot]={used:true,record:prepared.puckRecord};
+        if(!sameTable(check,freshPuck))throw new Error('Puck pairing read-back did not match.');
         await writeSetting(controller,keyName(prepared.controllerSlot),prepared.controllerRecord);
         await writeSetting(controller,encoder.encode('user/wireless_transport\0'),[prepared.controllerSlot+2]);
+        freshController[prepared.controllerSlot]={used:true,record:prepared.controllerRecord};
+        if(!sameTable(await readController(controller),freshController))throw new Error('Controller slots changed unexpectedly.');
         // Commit only after both records match. Reboot is expected to end the USB session.
         await transport.send([0x0e,0xff]);
         await command(controller,0x95,[0x52,0xaf,0x27,0xa4]).catch(()=>{});
@@ -114,8 +137,9 @@
       }catch(e){status((wrote?'Pairing is incomplete; records may have been partially written. Original records were saved locally. Reconnect both devices and use Find USB controller to recover. ':'')+e.message);}
       finally{if(locked)await window.flasher.pairLock(false).catch(()=>{});setBusy(false);}
     };
+    root.advancedPairing.attach({cleanup,setBusy,blocked:()=>busy||transport.blocked()});
     return { get busy(){return busy;}, disconnected(){if(!busy){cleanup();if(!paired)status('Connect the puck to pair a USB controller.');}} };
   }
-  const api={bonds,plan,command,readController,writeSetting,attach};
+  const api={bonds,plan,command,readController,writeSetting,attach,serial,serialBytes,equal,keyName,sameTable};
   if(typeof module!=='undefined')module.exports=api;else root.puckPairing=api;
 })(globalThis);

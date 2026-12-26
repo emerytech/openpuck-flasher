@@ -62,7 +62,7 @@
       send([0x09]).catch(error=>{if(bondRequest){bondRequest.reject(error);bondRequest=null;}});
     });
   }
-  pairingUI=window.puckPairing.attach({send,getBonds,identity:()=>status&&device&&Date.now()-lastSeen<3000?{serial:device.serialNumber}:null,setBusy:value=>{pairingBusy=value;controls();}});
+  pairingUI=window.puckPairing.attach({send,getBonds,blocked:()=>!!testing||flashBusy,identity:()=>status&&device&&Date.now()-lastSeen<3000?{serial:device.serialNumber}:null,setBusy:value=>{pairingBusy=value;controls();}});
   $('connect').onclick = async () => {
     try {
       await window.flasher.configure({ auto: false });
@@ -70,7 +70,7 @@
       controls(); await device.open();
       if (!device.configuration) await device.selectConfiguration(1);
       const iface = device.configuration.interfaces.find(i => i.alternate.interfaceClass === 255 && i.alternate.interfaceSubClass !== 0x5d && ['in','out'].every(direction => i.alternate.endpoints.some(e => e.type === 'bulk' && e.direction === direction)));
-      if (!iface) throw new Error('No OpenPuck configuration interface. Use Steam / Lizard mode; an official Valve puck is not supported.');
+      if (!iface) throw new Error('No OpenPuck configuration interface. Use Steam / Lizard mode; use Advanced pairing below for a Valve puck.');
       endpointIn = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'in').endpointNumber;
       endpointOut = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'out').endpointNumber;
       await device.claimInterface(iface.interfaceNumber);
@@ -133,7 +133,7 @@
     } catch (e) { say('Could not enter bootloader mode: ' + e.message); }
   }
   $('update').onclick = () => { if(updateAllowed) return enterBootloader('latest'); };
-  $('bootloader').onclick = () => enterBootloader('pinned');
+  $('bootloader').onclick = () => enterBootloader('latest');
   window.addEventListener('flash-state', event => { flashBusy = ['preparing','writing','confirming'].includes(event.detail.phase); controls(); });
   window.addEventListener('beforeunload', () => { if (device?.opened) device.close(); });
 })();
