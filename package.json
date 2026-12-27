@@ -1,0 +1,100 @@
+{
+  "name": "couchside-openpuck-flasher",
+  "version": "2.0.0-beta.2",
+  "description": "Couchside OpenPuck firmware flasher for macOS, Windows and Linux",
+  "author": "EmeryTech",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --publish never",
+    "test:ui": "node test/ui-smoke.cjs",
+    "test:inspect": "node test/inspect-ui.cjs",
+    "test:pairing": "node test/pairing-ui.cjs",
+    "test:advanced": "node test/advanced-ui.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.2.2",
+    "electron-builder": "26.18.0",
+    "playwright": "^1.64.1",
+    "sharp": "^0.35.5"
+  },
+  "build": {
+    "appId": "com.ets3d.openpuckflasher.preview",
+    "productName": "Couchside OpenPuck Flasher",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/**/*",
+      "package.json",
+      "docs/LINUX_USB.md"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "extendInfo": {
+        "NSRemovableVolumesUsageDescription": "Couchside writes verified firmware to your OpenPuck board."
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "maintainer": "EmeryTech",
+      "syncDesktopName": true
+    },
+    "icon": "desktop/assets/icon.png"
+  },
+  "desktopName": "com.ets3d.openpuckflasher.preview.desktop"
+}

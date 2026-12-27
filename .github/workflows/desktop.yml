@@ -1,0 +1,39 @@
+name: Desktop preview builds
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['desktop/**', 'test/**', 'package*.json', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:ui && npm run test:inspect && npm run test:pairing && npm run test:advanced
+        if: runner.os != 'Linux'
+      - run: xvfb-run --auto-servernum sh -c 'npm run test:ui && npm run test:inspect && npm run test:pairing && npm run test:advanced'
+        if: runner.os == 'Linux'
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openpuck-preview-${{ matrix.os }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
