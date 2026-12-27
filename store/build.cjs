@@ -98,4 +98,4 @@ async function main(args) {
     if (test) console.log('Test identity only. Do not submit or distribute.');
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 }
-main(process.argv.slice(2)).catch(e => { console.error(e); process.exitCode = 1; });
+main(process.argv.slice(2)).catch(e => { console.error(e); process.exit(1); });

@@ -35,7 +35,7 @@ function Invoke-BackupFixture([string]$Command, [byte[]]$InputBytes, [int]$Expec
         $stdout.Wait()
         if ($process.ExitCode -ne $Expected -or $stderr.Result.Length -or
             ($Expected -ne 0 -and $result.Length) -or ($Expected -eq 0 -and -not $result.Length)) {
-            throw 'Unexpected backup helper response.'
+            throw "Unexpected $Command response for $($InputBytes.Length) fixture bytes. Exit $($process.ExitCode), expected $Expected, output $($result.Length), diagnostics $($stderr.Result.Length)."
         }
         return ,$result.ToArray()
     } finally {
