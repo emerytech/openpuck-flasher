@@ -105,6 +105,10 @@ if (primaryInstance) app.whenReady().then(() => {
   win.on('close', event => { if (busy || pairing) { event.preventDefault(); log('Wait for the firmware operation to finish before closing.'); } });
   handle('get-state', () => state);
   handle('hid-selection', () => hidSelection);
+  handle('pending-swap', async request => {
+    if (!pairing) throw new Error('Pairing is not active.');
+    return require('./swap.cjs').pending(path.join(app.getPath('userData'), 'pairing-backups'), request);
+  });
   handle('pair-backup', async data => {
     if (!pairing) throw new Error('Pairing is not active.');
     const json = JSON.stringify(data, null, 2);

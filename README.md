@@ -130,7 +130,12 @@ You can still pair into empty entries or manage the controller’s own slots.
 - **Forget** clears just the indicated side. A controller may disconnect
   immediately if its active pairing is removed.
 - **Move** or **Swap** changes the controller slot order. Power cycle or restart
-  the controller afterwards.
+  the controller afterwards. Before swapping two occupied slots the utility
+  saves their original records privately on this computer. If the controller
+  disconnects between writes, reconnect it by USB and press **Refresh**.
+  **Restore interrupted swap** is available only for the same controller and
+  the exact duplicated records left by that swap. Confirm to restore the
+  displaced pairing and verify both slots.
 - To keep the original Valve puck, choose empty slots on a second receiver and
   on the controller. With the controller off, hold **Steam + A + R1** for slot
   1 or **Steam + A + L1** for slot 2.
