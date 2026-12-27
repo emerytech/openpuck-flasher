@@ -5,8 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { verify, identify, writeFirmware, friendlyError, parseLinuxMounts } = require('../desktop/core.cjs');
 const { parseStatus, compareVersions, Frames } = require('../desktop/ui/protocol.js');
-function uf2() {
-  const count = 600, data = Buffer.alloc(count * 512);
+function uf2(count = 600) {
+  const data = Buffer.alloc(count * 512);
   for (let i=0;i<count;i++) { const b=data.subarray(i*512,(i+1)*512); [0x0a324655,0x9e5d5157,0x2000,0x26000+i*256,256,i,count,0xada52840].forEach((n,j)=>b.writeUInt32LE(n,j*4)); b.writeUInt32LE(0x0ab16f30,508); }
   return data;
 }
@@ -17,6 +17,14 @@ test('Linux mount escaping',()=>assert.deepEqual(parseLinuxMounts('/dev/sda /med
 test('permission errors are actionable on each platform',()=>{for(const platform of ['darwin','win32','linux']) assert.match(friendlyError({code:'EACCES'},platform),/access|Access|writable/); assert.match(friendlyError({code:'EACCES'},'darwin'),/Removable Volumes/);});
 async function boardFixture(t) { const root=await fs.mkdtemp(path.join(os.tmpdir(),'openpuck-test-'));const real=await fs.realpath(root); t.after(()=>fs.rm(root,{recursive:true,force:true})); await fs.writeFile(path.join(real,'INFO_UF2.TXT'),'UF2 Bootloader 0.6.0\nModel: nice!nano\nBoard-ID: nRF52840-nicenano\n');return real; }
 test('fake bootloader write preserves exact bytes and reports progress',async t=>{const root=await boardFixture(t),board=await identify(root),data=uf2(),progress=[]; await writeFirmware(board,data,n=>progress.push(n));const file=(await fs.readdir(root)).find(n=>n.startsWith('CS'));assert.deepEqual(await fs.readFile(path.join(root,file)),data);assert.equal(progress.at(-1),100);});
+test('the last UF2 block must be written before reboot can count as success', async t => {
+  const root = await boardFixture(t), board = await identify(root), progress = [];
+  // 19 full chunks of 32 blocks, then one final block. The partial total rounds to 100%.
+  await writeFirmware(board, uf2(609), n => progress.push(n));
+  assert.equal(progress.at(-2), 99);
+  assert.equal(progress.at(-1), 100);
+  assert.equal(progress.filter(n => n === 100).length, 1);
+});
 test('changed board is rejected before writing',async t=>{const root=await boardFixture(t),board=await identify(root);await fs.appendFile(path.join(root,'INFO_UF2.TXT'),'changed');await assert.rejects(writeFirmware(board,uf2(),()=>{}),/changed/);assert.equal((await fs.readdir(root)).length,1);});
 test('symlink marker rejected',async t=>{const root=await boardFixture(t);await fs.rename(path.join(root,'INFO_UF2.TXT'),path.join(root,'info'));await fs.symlink(path.join(root,'info'),path.join(root,'INFO_UF2.TXT'));await assert.rejects(identify(root));});
 function payload(){const p=new Uint8Array(195);p[0]=22;p[11]=1;p[12]=250;p[15]=90;p.set(new TextEncoder().encode('0.9.40'),39);p[61]=1;p[62]=75;p[63]=45;return p;}

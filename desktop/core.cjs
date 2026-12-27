@@ -144,7 +144,8 @@ async function writeFirmware(board, data, progress) {
     while (written < data.length) {
       const { bytesWritten } = await file.write(data, written, Math.min(16384, data.length - written), written);
       if (!bytesWritten) throw new Error('The board stopped accepting firmware.');
-      written += bytesWritten; progress(Math.round(written / data.length * 100));
+      // Reboot confirmation trusts 100%. A single pending block must leave it below that.
+      written += bytesWritten; progress(Math.floor(written / data.length * 100));
     }
     await file.sync();
   } finally { await file.close().catch(() => {}); }
