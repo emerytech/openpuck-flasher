@@ -126,6 +126,11 @@
   function changes(action, device, i, value, controller, j) {
     const row = device.slots[i];
     if (!row) throw new Error(failure);
+    if (action === 'restore') {
+      if (device.puck || device.recovery?.target !== i) throw new Error(failure);
+      return [[device, i, device.recovery.record]];
+    }
+    if (device.recovery) throw new Error('Restore the interrupted swap before editing these slots.');
     if (action === 'pair') {
       if (!device.puck || !controller || controller.puck || row.used || controller.slots[j]?.used !== false)
         throw new Error('Choose two empty slots.');
@@ -159,7 +164,14 @@
       ];
     throw new Error('Unknown pairing action.');
   }
-  async function apply(steps, backup) {
+  function request(action, device, slots, target) {
+    return {action, serial: device.serial, records: slots.map((r) => r.record), target};
+  }
+  async function recovery(device, slots, store) {
+    if (device.puck || !slots.every((r) => r.used) || !equal(slots[0].record, slots[1].record)) return null;
+    return store(request('read', device, slots));
+  }
+  async function apply(steps, backup, store) {
     const expected = new Map();
     for (const [device] of steps) {
       if (expected.has(device)) continue;
@@ -168,9 +180,19 @@
         throw new Error(failure);
       if (device.puck && fresh.some((r, i) => r.physical !== device.slots[i].physical))
         throw new Error(failure);
+      const current = await recovery(device, fresh, store);
+      if ((device.recovery || current) && (!device.recovery || !current ||
+          current.target !== device.recovery.target || !equal(current.record, device.recovery.record)))
+        throw new Error(failure);
       expected.set(device, fresh);
     }
+    const [[first, target]] = steps;
+    const swapping = !first.puck && steps.length === 2 && first.slots.every((r) => r.used);
+    const recovering = !!first.recovery;
+    if (swapping && equal(first.slots[0].record.slice(0, 8), first.slots[1].record.slice(0, 8)))
+      throw new Error('The slots already contain the same pairing.');
     await backup(Array.from(expected, ([d, slots]) => ({ serial: d.serial, receiver: d.puck, slots })));
+    if (swapping) await store(request('save', first, first.slots, target));
     try {
       for (const [device, i, value] of steps) {
         const rows = expected.get(device);
@@ -186,10 +208,13 @@
         if (!sameTable(rows, after)) throw new Error('Pairing readback failed.');
       }
     } catch {
+      if (swapping || recovering)
+        throw new Error('Swap incomplete. Reconnect the controller by USB and refresh. Choose Restore interrupted swap if offered.');
       throw new Error(
         'Change incomplete. A private backup was saved. Reconnect by USB and refresh before retrying.',
       );
     }
+    if (swapping || recovering) await store({ action: 'clear', serial: first.serial });
   }
   function attach({ cleanup, setBusy, blocked, transport }) {
     const el = (id) => document.getElementById(id);
@@ -251,6 +276,7 @@
       for (const [id, d] of devices) {
         try {
           d.slots = await read(d);
+          d.recovery = await recovery(d, d.slots, window.flasher.pendingSwap);
           visible.push(d);
         } catch (e) {
           devices.delete(id);
@@ -270,6 +296,7 @@
               link: position(d, r),
             };
             pad.slots = await read(pad);
+            pad.recovery = await recovery(pad, pad.slots, window.flasher.pendingSwap);
             if (!devices.has(pad.serial)) visible.push(pad);
           } catch {
             errors.push(
@@ -307,7 +334,9 @@
       const name = row.used ? serial(row.record.slice(8)) : '';
       const side = title(d) + ' · ' + position(d, row) + (name ? ' “' + name + '”' : '');
       const message =
-        action === 'forget'
+        action === 'restore'
+          ? 'Restore ' + title(d) + ' slot ' + (i + 1) + ' from the interrupted swap? The other slot stays unchanged.'
+          : action === 'forget'
           ? 'Forget ' + side + '? Only this side will be cleared.'
           : action === 'swap'
             ? 'Swap slots 1 and 2 on ' + title(d) + '? Power cycle to apply.'
@@ -326,9 +355,11 @@
           return;
         }
         const steps = changes(action, d, i, value, ctrl, j);
-        await apply(steps, (data) => window.flasher.backupPairing(data));
+        await apply(steps, (data) => window.flasher.backupPairing(data), window.flasher.pendingSwap);
         await refresh(
-          action === 'swap'
+          action === 'restore'
+            ? 'Original controller slots restored and verified.'
+            : action === 'swap'
             ? 'Slots verified. Power cycle to use the new order.'
             : action === 'pair'
               ? 'Both slots verified. Power on with Steam + A + ' + (j ? 'L1' : 'R1') + '.'
@@ -374,7 +405,7 @@
           if (!r.used) {
             row.append(node('span', 'Empty', 'mint'));
             (d.puck ? freeP : freeC).push([d, i]);
-          } else if (d.puck && r.physical === undefined) {
+          } else if (d.recovery || (d.puck && r.physical === undefined)) {
             row.append(node('span', label || 'Unnamed'));
           } else {
             const input = node('input');
@@ -392,7 +423,10 @@
         }
         if (!d.puck) {
           const used = d.slots.find((r) => r.used);
-          if (used)
+          if (d.recovery) {
+            card.append(node('p', 'The previous swap stopped after one write. Restore the original pairing before editing these slots.', 'fine'));
+            card.append(button('Restore interrupted swap', () => edit('restore', d, d.recovery.target)));
+          } else if (used)
             card.append(
               button(d.slots.every((r) => r.used) ? 'Swap slots' : 'Move to empty slot', () =>
                 edit('swap', d, used.slot),
@@ -453,7 +487,7 @@
       if (!el('advanced').open && !running) release();
     });
   }
-  const api = { attach, changes, apply, read, adopt };
+  const api = { attach, changes, apply, read, adopt, recovery };
   if (typeof module !== 'undefined') module.exports = api;
   else root.advancedPairing = api;
 })(globalThis);

@@ -63,19 +63,51 @@
     });
   }
   pairingUI=window.puckPairing.attach({send,getBonds,blocked:()=>!!testing||flashBusy,identity:()=>status&&device&&Date.now()-lastSeen<3000?{serial:device.serialNumber}:null,setBusy:value=>{pairingBusy=value;controls();}});
+  async function openPort(usb) {
+    await usb.open();
+    if (!usb.configuration) await usb.selectConfiguration(1);
+    const iface = usb.configuration.interfaces.find(i => i.alternate.interfaceClass === 255 && i.alternate.interfaceSubClass !== 0x5d && ['in','out'].every(direction => i.alternate.endpoints.some(e => e.type === 'bulk' && e.direction === direction)));
+    if (!iface) throw new Error('No OpenPuck configuration interface. Use Steam / Lizard mode; use Advanced pairing below for a Valve puck.');
+    const input = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'in').endpointNumber;
+    const output = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'out').endpointNumber;
+    await usb.claimInterface(iface.interfaceNumber);
+    const control = await usb.controlTransferOut({requestType:'class',recipient:'interface',request:0x22,value:1,index:iface.interfaceNumber});
+    if (control.status !== 'ok') throw new Error('Could not open the OpenPuck status channel.');
+    return { input, output };
+  }
+  window.flasher.onProbe(async ({ serial, inspect }) => {
+    const matches = (await navigator.usb.getDevices()).filter(d =>
+      d.vendorId === 0x28de && d.productId === 0x1304 && d.serialNumber === serial);
+    if (!inspect || matches.length !== 1) return { matches: matches.length };
+    const usb = matches[0];
+    if (usb.opened || usb === device) return null;
+    let timer;
+    const read = async () => {
+      const { input, output } = await openPort(usb);
+      if ((await usb.transferOut(output, new Uint8Array([1]))).status !== 'ok') return null;
+      const frames = new window.puckProtocol.Frames();
+      for (let i = 0; i < 8; i++) {
+        const r = await usb.transferIn(input, 256);
+        if (r.status !== 'ok' || !r.data) return null;
+        const status = frames.push(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength))[0];
+        if (status) return { serial: usb.serialNumber, build: status.build, dirty: status.dirty };
+      }
+      return null;
+    };
+    try {
+      return await Promise.race([read(), new Promise(resolve => { timer = setTimeout(() => resolve(null), 1700); })]);
+    } finally {
+      clearTimeout(timer);
+      await usb.close().catch(() => {});
+    }
+  });
   $('connect').onclick = async () => {
     try {
       await window.flasher.configure({ auto: false });
       device = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x28de, productId: 0x1304 }] });
-      controls(); await device.open();
-      if (!device.configuration) await device.selectConfiguration(1);
-      const iface = device.configuration.interfaces.find(i => i.alternate.interfaceClass === 255 && i.alternate.interfaceSubClass !== 0x5d && ['in','out'].every(direction => i.alternate.endpoints.some(e => e.type === 'bulk' && e.direction === direction)));
-      if (!iface) throw new Error('No OpenPuck configuration interface. Use Steam / Lizard mode; use Advanced pairing below for a Valve puck.');
-      endpointIn = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'in').endpointNumber;
-      endpointOut = iface.alternate.endpoints.find(e => e.type === 'bulk' && e.direction === 'out').endpointNumber;
-      await device.claimInterface(iface.interfaceNumber);
-      const control = await device.controlTransferOut({requestType:'class',recipient:'interface',request:0x22,value:1,index:iface.interfaceNumber});
-      if (control.status !== 'ok') throw new Error('Could not open the OpenPuck status channel.');
+      controls();
+      const port = await openPort(device);
+      endpointIn = port.input; endpointOut = port.output;
       lastSeen = Date.now(); const epoch = ++readerEpoch;
       readLoop(epoch); await send([1]);
       let polling = false;
@@ -126,7 +158,9 @@
   async function enterBootloader(mode) {
     try {
       if (!status || !device || flashBusy || pairingBusy || testing || Date.now()-lastSeen >= 3000) return;
-      await window.flasher.configure({ mode, auto: false });
+      const receiver = device;
+      await window.flasher.configure({ mode, auto: false, target: receiver.serialNumber });
+      if (device !== receiver) throw new Error('The selected puck disconnected.');
       await send([0x0c]);
       await disconnect('Puck requested bootloader mode. Select its board under Flash firmware and click Flash to install the latest standard release.');
       showTab('flash');

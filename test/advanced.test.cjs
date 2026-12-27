@@ -46,7 +46,9 @@ test('four receiver interfaces and empty-slot pairing preserve existing pairings
   );
   p.slots = await A.read(p);
   c.slots = await A.read(c);
-  await A.apply(A.changes('swap', c, 1), async () => {});
+  const journal=[];
+  await A.apply(A.changes('swap', c, 1), async () => {}, async (op) => journal.push(op.action));
+  assert.deepEqual(journal,['save','clear']);
   assert.deepEqual(f.usb[1], f.bond(5, 'Valve'));
   const plan = P.plan('PUCK', 'WIRED', p.slots, await A.read(c));
   assert.equal(plan.controllerSlot, 0);

@@ -90,6 +90,27 @@ const fakeHid = require('./fake-hid.cjs');
     assert.equal(await receiver.locator('small').textContent(), 'Live entry 3 · 2 free');
     assert.equal(await pad.locator('small').textContent(), 'Selected slot 1 · 0 free');
     await pad.locator('summary').click();
+    await page.evaluate(() => {
+      const pad = window.fixture.pad;
+      const send = pad.sendFeatureReport;
+      let writes = 0;
+      pad.sendFeatureReport = async function(id, data) {
+        if (data[0] === 0xee && ++writes === 2) throw new Error('Simulated interruption');
+        return send.call(this, id, data);
+      };
+    });
+    accept();
+    await button(pad, 'Swap slots').click();
+    await status('Swap incomplete');
+    await page.locator('#refresh-pairings').click();
+    await status('Expand a device');
+    await pad.locator('summary').click();
+    assert.equal(await button(pad, 'Forget').count(), 0);
+    assert.equal(await button(pad, 'Swap slots').count(), 0);
+    accept();
+    await button(pad, 'Restore interrupted swap').click();
+    await status('Original controller slots restored');
+    assert.deepEqual(await pad.locator('input').evaluateAll((ns) => ns.map((n) => n.value)), ['Original', 'PUCK']);
     accept();
     await button(pad, 'Swap slots').click();
     await status('Slots verified');
@@ -104,7 +125,7 @@ const fakeHid = require('./fake-hid.cjs');
     await button(pad, 'Move to empty slot').click();
     await status('Slots verified');
     assert.equal(await pad.locator('input').inputValue(), 'Original');
-    assert.equal(backupCount(), 5);
+    assert.equal(backupCount(), 7);
     await advanced.click();
     await page.waitForFunction(
       () => !window.fixture.pad.opened && !window.fixture.puck.some((d) => d.opened),
