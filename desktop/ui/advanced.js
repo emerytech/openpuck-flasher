@@ -251,7 +251,7 @@
       status(
         [result, ...errors].filter(Boolean).join(' ') ||
           (visible.length
-            ? 'Choose a slot to manage its pairing.'
+            ? 'Expand a device to manage its slots.'
             : 'Add a receiver or controller to get started.'),
       );
     }
@@ -305,24 +305,32 @@
         );
       });
     }
+    function slotSummary(d) {
+      const info = [];
+      if (d.via) info.push('Via ' + d.via + ' slot ' + d.link);
+      const active = d.slots.filter((r) => r.active).map((r) => r.slot + 1);
+      if (active.length) {
+        const label = d.puck ? 'Live' : 'Selected';
+        info.push(label + (active.length === 1 ? ' slot ' : ' slots ') + active.join(', '));
+      }
+      info.push(d.slots.filter((r) => !r.used).length + ' free');
+      return info.join(' · ');
+    }
     function render() {
       const box = el('pair-devices'),
         choices = el('pair-select');
+      const expanded = new Set(Array.from(box.querySelectorAll('.bond-card[open]'), (n) => n.dataset.device));
       box.replaceChildren();
       choices.replaceChildren();
       const freeP = [],
         freeC = [];
       for (const d of visible) {
-        const card = node('article', null, 'bond-card');
-        card.append(
-          node('h3', title(d)),
-          node(
-            'small',
-            (d.via ? 'Via ' + d.via + ' · slot ' + d.link + ' · ' : '') +
-              d.slots.filter((s) => !s.used).length +
-              ' free',
-          ),
-        );
+        const card = node('details', null, 'bond-card');
+        card.dataset.device = (d.puck ? 'receiver:' : 'controller:') + d.serial;
+        card.open = expanded.has(card.dataset.device);
+        const summary = node('summary');
+        summary.append(node('strong', title(d)), node('small', slotSummary(d)));
+        card.append(summary);
         for (const r of d.slots) {
           const i = r.slot,
             row = node('div', null, 'bond-row');

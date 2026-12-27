@@ -26,15 +26,26 @@ const fakeHid = require('./fake-hid.cjs');
       });
     });
     await page.locator('#inspect-tab').click();
-    await page.locator('#advanced summary').click();
+    const advanced = page.locator('#advanced > summary');
+    await advanced.click();
     await page.locator('#add-receiver').click();
     const cards = page.locator('.bond-card');
-    await cards.filter({ hasText: 'Wireless controller AIRPAD' }).waitFor();
+    const receiver = cards.filter({ hasText: 'Receiver PUCK' });
+    const wireless = cards.filter({ hasText: 'Wireless controller AIRPAD' });
+    await wireless.waitFor();
     assert.equal(await page.locator('#pair-select select').count(), 0);
     await page.locator('#add-controller').click();
     const pad = cards.filter({ hasText: 'USB controller WIRED' });
     await pad.waitFor();
     assert.equal(await cards.count(), 3);
+    const expanded = () => cards.evaluateAll((ns) => ns.map((n) => n.open));
+    assert.deepEqual(await expanded(), [false, false, false]);
+    assert.equal(await page.locator('.bond-row:visible').count(), 0);
+    assert.deepEqual(await cards.locator('summary small').allTextContents(), [
+      'Live slot 3 · 3 free',
+      'Via PUCK slot 3 · Selected slot 1 · 1 free',
+      'Selected slot 1 · 1 free',
+    ]);
     await page.locator('#advanced').evaluate((n) => n.scrollIntoView());
     if (process.env.PUCK_QA) await page.locator('#advanced').screenshot({ path: 'qa/desktop-advanced.png' });
     const backupCount = () => fs.readdirSync(path.join(profile, 'pairing-backups')).length;
@@ -42,6 +53,17 @@ const fakeHid = require('./fake-hid.cjs');
     const status = async (text) =>
       page.waitForFunction((t) => document.querySelector('#advanced-status').textContent.includes(t), text);
     const accept = () => page.once('dialog', (dialog) => dialog.accept());
+    await receiver.locator('summary').click();
+    await wireless.locator('summary').press('Enter');
+    await pad.locator('summary').click();
+    assert.deepEqual(await expanded(), [true, true, true]);
+    await wireless.locator('summary').press('Space');
+    assert.deepEqual(await expanded(), [true, false, true]);
+    await page.locator('#refresh-pairings').click();
+    await status('Expand a device');
+    assert.deepEqual(await expanded(), [true, false, true]);
+    assert.ok(await pad.locator('input').isVisible());
+    assert.ok(await wireless.locator('input').isHidden());
     page.once('dialog', (dialog) => dialog.dismiss());
     await button(pad, 'Forget').click();
     assert.equal(await page.evaluate(() => window.fixture.writes.length), 0);
@@ -49,7 +71,11 @@ const fakeHid = require('./fake-hid.cjs');
     accept();
     await button(pad, 'Rename').click();
     await status('Name verified');
+    assert.deepEqual(await expanded(), [true, false, true]);
     assert.equal(await pad.locator('input').inputValue(), 'Original');
+    await receiver.locator('summary').click();
+    await pad.locator('summary').click();
+    assert.deepEqual(await expanded(), [false, false, false]);
     await page
       .getByLabel('Controller slot', { exact: true })
       .selectOption({ label: 'USB controller WIRED · slot 2' });
@@ -57,6 +83,10 @@ const fakeHid = require('./fake-hid.cjs');
     accept();
     await button(page, 'Pair selected slots').click();
     await status('Both slots verified');
+    assert.deepEqual(await expanded(), [false, false, false]);
+    assert.equal(await receiver.locator('small').textContent(), 'Live slot 3 · 2 free');
+    assert.equal(await pad.locator('small').textContent(), 'Selected slot 1 · 0 free');
+    await pad.locator('summary').click();
     accept();
     await button(pad, 'Swap slots').click();
     await status('Slots verified');
@@ -72,12 +102,12 @@ const fakeHid = require('./fake-hid.cjs');
     await status('Slots verified');
     assert.equal(await pad.locator('input').inputValue(), 'Original');
     assert.equal(backupCount(), 5);
-    await page.locator('#advanced summary').click();
+    await advanced.click();
     await page.waitForFunction(
       () => !window.fixture.pad.opened && !window.fixture.puck.some((d) => d.opened),
     );
     console.log(
-      'PASS simulated desktop discovery, cancellation, rename, slot selection, swap, forget, move, backups, cleanup',
+      'PASS simulated desktop discovery, independent disclosures, refresh, cancellation, rename, slot selection, swap, forget, move, backups, cleanup',
     );
   } finally {
     await app.close();

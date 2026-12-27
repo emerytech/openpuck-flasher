@@ -113,6 +113,10 @@ without connecting the firmware inspector. The receiver must expose four
 readable HID interfaces. Wireless commands need an active link and a receiver
 that forwards controller settings. If a controller does not appear, try USB.
 
+Each device starts collapsed. Expand its row to manage slots, or use **Pair
+using empty slots** with the rows closed. Refreshing keeps your expanded rows
+open. Closing **Advanced pairing** releases all devices.
+
 - Rename a pairing on either side with up to 15 printable ASCII characters.
   The device keeps its pairing even if both names change.
 - **Forget** clears just the indicated side. A controller may disconnect
@@ -126,7 +130,7 @@ that forwards controller settings. If a controller does not appear, try USB.
 Read the confirmation before saving. The utility rechecks the selected devices,
 saves local pairing backups and verifies the affected tables after each write.
 A lost connection can interrupt a multi-step change. Reconnect by USB and
-refresh before retrying. Closing the section releases its HID handles.
+refresh before retrying.
 
 Advanced pairing has automated simulated-device coverage. Physical validation
 of these new controls is still pending. Earlier hardware results below apply
