@@ -42,21 +42,23 @@ test('encrypted swaps persist only protected bytes, restore the exact midpoint a
   const save = { serial, target: 1, records, action:'save' };
   const read = { serial, records:[records[0],records[0]], action:'read' };
   let memory;
-  const protection = store.protection({
-    isAsyncEncryptionAvailable:async () => true,
-    encryptStringAsync:async value => {memory=value; return Buffer.from('opaque');},
-    decryptStringAsync:async data => {assert.equal(data.toString(),'opaque');return {result:memory};},
+  const protection = store.protection('fixture', async (exe, verb, data) => {
+    assert.equal(exe, 'fixture');
+    if (verb === 'protect') { memory=data; return Buffer.from('opaque'); }
+    assert.equal(verb,'unprotect');
+    assert.equal(data.toString(),'opaque');
+    return memory;
   });
-  for (const bad of [{}, {isAsyncEncryptionAvailable:async()=>false},
-    {isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:async()=>Buffer.alloc(0)}]) {
-    await assert.rejects(pending(dir,save,store.protection(bad)),/could not protect/);
+  const unavailable = async () => { throw new Error('private data'); };
+  for (const bad of [unavailable, async()=>null, async()=>Buffer.alloc(0), async()=>Buffer.alloc(131073)]) {
+    await assert.rejects(pending(dir,save,store.protection('fixture',bad)),/could not protect/);
     assert.deepEqual(await fs.readdir(dir),[]);
   }
   await pending(dir,save,protection);
   const [name] = await fs.readdir(dir);
   assert.match(name,/^pending-swap-[a-f0-9]{64}\.encrypted$/);
   assert.equal(await fs.readFile(path.join(dir,name),'utf8'),'opaque');
-  await assert.rejects(pending(dir,read,store.protection({})), /Cannot open/);
+  await assert.rejects(pending(dir,read,store.protection('fixture',unavailable)), /Cannot open/);
   assert.equal(await pending(dir,{...read,serial:'OTHER'},protection),null);
   assert.equal(await pending(dir,{...read,records:[records[1],records[1]]},protection),null);
   assert.deepEqual(await pending(dir,read,protection), {target:1,record:records[1]});

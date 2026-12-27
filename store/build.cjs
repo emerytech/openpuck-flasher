@@ -83,6 +83,12 @@ async function main(args) {
     for (const n of payload) {
       if (sha(path.join(files,n)) !== sha(path.join(unpack,n))) throw new Error('MSIX round trip failed for '+n);
     }
+    // Exercise the actual extracted helper across abrupt and normal exits.
+    const electron = require('electron');
+    const fixture = [path.join(root, 'test/windows-storage.cjs'), '--user-data-dir=' + path.join(tmp, 'QA Profile'),
+      '--helper=' + path.join(unpack, 'app/resources/StoreUsb.exe')];
+    run(electron, [...fixture, '--create-fixture']);
+    run(electron, fixture);
     const dest = path.join(root, 'dist', test ? 'store-test' : 'store');
     fs.mkdirSync(dest,{recursive:true});
     const hash = sha(file);

@@ -28,14 +28,6 @@ jobs:
       - run: npm ci
       - run: node --test test/store.test.cjs
       - run: npm run store:build -- --test
-      - name: Check Windows data protection across launches
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'OpenPuck QA Profile'
-          node_modules\.bin\electron.cmd test/windows-storage.cjs "--user-data-dir=$dir" --create-fixture
-          if ($LASTEXITCODE -ne 0) { throw 'Could not encrypt test backup' }
-          node_modules\.bin\electron.cmd test/windows-storage.cjs "--user-data-dir=$dir"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not reopen test backup' }
       - uses: actions/upload-artifact@v4
         with:
           name: openpuck-msix-test-only

@@ -37,26 +37,35 @@ async function id(root) {
   return (await run(helper(), ['id', root], options)).stdout;
 }
 
-// Keep pairing keys out of logs, renderer storage and readable files, including
-// the temporary file used when committing a pending two-slot swap.
-function protection(storage) {
+// Use the current Windows account's DPAPI key directly. An interrupted first
+// launch must be recoverable even before Chromium flushes a new profile.
+const limit = 128 * 1024;
+function transfer(executable, operation, data) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(executable, [operation], { ...options, encoding: 'buffer', maxBuffer: limit },
+      (error, bytes) => error ? reject(error) : resolve(bytes));
+    child.stdin.on('error', reject);
+    child.stdin.end(data);
+  });
+}
+
+function protection(executable = helper(), send = transfer) {
+  async function convert(operation, input, failure) {
+    if (Buffer.isBuffer(input) && input.length && input.length <= limit) {
+      try {
+        const data = await send(executable, operation, input);
+        if (Buffer.isBuffer(data) && data.length && data.length <= limit) return data;
+      } catch { /* Never pass helper diagnostics or pairing data to the renderer. */ }
+    }
+    throw new Error(failure);
+  }
   return {
-    async encode(text) {
-      try {
-        if (await storage.isAsyncEncryptionAvailable()) {
-          const data = await storage.encryptStringAsync(text);
-          if (Buffer.isBuffer(data) && data.length) return data;
-        }
-      } catch { /* No plaintext fallback. */ }
-      throw new Error('Windows could not protect the pairing backup. No pairing was written.');
-    },
+    encode: text => convert('protect', Buffer.from(text, 'utf8'),
+      'Windows could not protect the pairing backup. No pairing was written.'),
     async decode(data) {
-      try {
-        if (!(await storage.isAsyncEncryptionAvailable())) throw new Error();
-        const { result } = await storage.decryptStringAsync(data);
-        if (typeof result === 'string') return result;
-      } catch { /* Avoid including data or identifiers in the error. */ }
-      throw new Error('Cannot open the saved swap. Use the Windows account that started it.');
+      const bytes = await convert('unprotect', data,
+        'Cannot open the saved swap. Use the Windows account that started it.');
+      return bytes.toString('utf8');
     },
   };
 }

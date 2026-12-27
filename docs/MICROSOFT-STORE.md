@@ -12,7 +12,7 @@ npm test
 npm run store:build -- --test
 ```
 
-The test package under `dist/store-test/` uses a fictitious identity. It is for inspecting the archive only. Do not install or submit it. CI checks USB helper compilation, read-only enumeration, Windows profile encryption across two launches and the MakeAppx round trip. The normal desktop build remains separate.
+The test package under `dist/store-test/` uses a fictitious identity. It is for inspecting the archive only. Do not install or submit it. CI checks USB helper compilation, read-only enumeration, encrypted recovery after a forced first exit and the MakeAppx round trip. The normal desktop build remains separate.
 
 ## Prepare a private Store candidate
 
@@ -31,7 +31,7 @@ All values are strings. Never add credentials or account documents. The Store ID
 npm run store:build -- --identity ..\product.json
 ```
 
-Check the MSIX and SHA-256 under `dist/store/`. Review the app title, version, publisher, Windows architecture and the single restricted capability, `runFullTrust`. It runs a classic desktop process at normal integrity. The read-only native helper in `store/usb/` identifies the package and matches removable drives to USB parents. The Store edition uses no PowerShell discovery, service, elevated installer, third-party driver or in-app software updater.
+Check the MSIX and SHA-256 under `dist/store/`. Review the app title, version, publisher, Windows architecture and the single restricted capability, `runFullTrust`. It runs a classic desktop process at normal integrity. The native helper in `store/usb/` identifies the package, matches removable drives to USB parents and protects pairing backups with the current Windows account’s Data Protection API. Backup bytes pass through pipes and stay out of command arguments. The Store edition uses no PowerShell discovery, service, elevated installer, third-party driver or in-app software updater.
 
 ## Before submission
 

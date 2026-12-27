@@ -12,7 +12,7 @@ When you connect a receiver or controller, the app can read device names and ser
 
 ## What stays on your PC
 
-Before changing pairings, the app saves a local backup. It can include serial numbers, labels, wireless pairing keys and controller connection settings. A separate recovery record can help restore a controller if a swap stops halfway. The app encrypts these records using Electron’s secure storage and the Windows Data Protection API. Other software running under your Windows login may still be able to access them. Keep the files private.
+Before changing pairings, the app saves a local backup. It can include serial numbers, labels, wireless pairing keys and controller connection settings. A separate recovery record can help restore a controller if a swap stops halfway. The app encrypts these records individually using the Windows Data Protection API under your Windows account. Other software running under your Windows login may still be able to access them. Keep the files private.
 
 The Store edition uses its own local profile and does not import the portable app’s files. Downloaded firmware is cached for reuse. The app has no analytics or advertising service and does not upload your hardware details, pairing records, session log or local firmware to Couchside or GitHub.
 

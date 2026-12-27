@@ -95,7 +95,7 @@ function handle(channel, fn) {
   });
 }
 if (primaryInstance) app.whenReady().then(() => {
-  const protection = store.packaged ? store.protection(require('electron').safeStorage) : null;
+  const protection = store.packaged ? store.protection() : null;
   const ses = session.defaultSession;
   const trusted = details => details.requestingUrl?.startsWith(uiURL) || ['file://', 'file:///'].includes(details.securityOrigin);
   ses.setPermissionCheckHandler((contents, permission, origin, details) => contents === win?.webContents && ['usb', 'hid'].includes(permission) && trusted(details));

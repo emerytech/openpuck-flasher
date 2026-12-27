@@ -1,10 +1,12 @@
-// Read-only Windows discovery for the packaged app. No shell, driver install,
-// firmware access or device writes. Do not print unrelated device identifiers.
+// Read-only device discovery and per-user backup protection for the packaged
+// app. No shell, driver install, firmware access or device writes.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <appmodel.h>
 #include <cfgmgr32.h>
+#include <wincrypt.h>
+#include <dpapi.h>
 #include <setupapi.h>
 #include <initguid.h>
 #include <winioctl.h>
@@ -129,7 +131,61 @@ Text identify(const wchar_t* root) {
     return serial;
 }
 
+// One backup per invocation. Bound both sides so the app never saves a blob
+// this helper cannot read back. The extra byte detects oversize input at EOF.
+constexpr DWORD backupLimit = 128 * 1024;
+
+struct BackupBuffers {
+    std::unique_ptr<BYTE[]> input = std::make_unique<BYTE[]>(backupLimit + 1);
+    DATA_BLOB output{};
+    ~BackupBuffers() {
+        SecureZeroMemory(input.get(), backupLimit + 1);
+        if (output.pbData) {
+            SecureZeroMemory(output.pbData, output.cbData);
+            LocalFree(output.pbData);
+        }
+    }
+};
+
+bool redirected(HANDLE handle) {
+    const DWORD type = GetFileType(handle);
+    return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+}
+
+int backup(bool protect) {
+    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!redirected(in) || !redirected(out)) return 1;
+    BackupBuffers buffers;
+    DATA_BLOB input{0, buffers.input.get()};
+    for (;;) {
+        DWORD n{};
+        if (!ReadFile(in, input.pbData + input.cbData, backupLimit + 1 - input.cbData, &n, nullptr)) {
+            if (GetLastError() == ERROR_BROKEN_PIPE) break;
+            return 1;
+        }
+        if (!n) break;
+        input.cbData += n;
+        if (input.cbData > backupLimit) return 1;
+    }
+    if (!input.cbData) return 1;
+    // Default DPAPI scope is the current user. No prompts or plaintext fallback.
+    auto& output = buffers.output;
+    const BOOL ok = protect
+        ? CryptProtectData(&input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)
+        : CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
+    if (!ok || !output.pbData || !output.cbData || output.cbData > backupLimit) return 1;
+    for (DWORD sent = 0; sent < output.cbData;) {
+        DWORD n{};
+        if (!WriteFile(out, output.pbData + sent, output.cbData - sent, &n, nullptr) || !n) return 1;
+        sent += n;
+    }
+    return 0;
+}
+
 int query(int argc, wchar_t** argv) {
+    if (argc == 2 && View(argv[1]) == L"protect") return backup(true);
+    if (argc == 2 && View(argv[1]) == L"unprotect") return backup(false);
     if (argc == 2 && View(argv[1]) == L"list") {
         DWORD mask = GetLogicalDrives();
         if (!mask) return 1;
