@@ -20,6 +20,7 @@
     if (result.status !== 'ok') throw new Error('The puck did not accept the command.');
   }
   function paint(s) {
+    if (!status) pairingUI?.connected();
     if (!status) window.flasher.inspectLog(`Connected ${device?.serialNumber || 'unknown serial'}; build ${s.build || 'unknown'}${s.dirty ? ' (modified)' : ''}; protocol ${s.protocol}`).catch(() => {});
     status = s; lastSeen = Date.now();
     $('connection').textContent = 'OPENPUCK CONNECTED';

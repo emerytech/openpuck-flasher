@@ -26,6 +26,16 @@ The workflow uploads preview artifacts only and never publishes a release.
 The preview has its own application ID (`com.ets3d.openpuckflasher.preview`) and
 does not replace the installed Swift app or reuse its permissions.
 
+## Utility updates
+
+At launch, the desktop utility checks the public GitHub releases for
+`emerytech/openpuck-flasher` once. It sends no device IDs, pairing data or
+installed version. Choose **Check for utility updates** in the header to
+retry. Previews can see newer betas and stable versions. Stable installations
+only see stable releases. **View download** opens the matching release page in
+your browser. Download and install manually. A failed check never blocks USB
+work. Microsoft Store installations use the Store instead.
+
 ## Flash firmware
 
 1. Connect an nRF52840 board in its UF2 bootloader (double-tap reset).
@@ -73,7 +83,7 @@ Valve puck shares the USB VID/PID but has no OpenPuck vendor protocol and is not
 supported. Other emulation modes must be switched to Steam / Lizard first (the
 back-four buttons + A recovery chord).
 
-**Check for updates** compares release-style semantic versions. Hash-only,
+**Check for firmware updates** compares release-style semantic versions. Hash-only,
 prerelease, and modified builds are reported as unknown; newer builds are never
 labeled outdated. **Prepare firmware update** sends only the documented UF2-reboot
 command, selects latest firmware, and turns batch mode off. The utility only
