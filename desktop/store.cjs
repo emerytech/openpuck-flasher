@@ -52,6 +52,7 @@ function protection(storage) {
     },
     async decode(data) {
       try {
+        if (!(await storage.isAsyncEncryptionAvailable())) throw new Error();
         const { result } = await storage.decryptStringAsync(data);
         if (typeof result === 'string') return result;
       } catch { /* Avoid including data or identifiers in the error. */ }

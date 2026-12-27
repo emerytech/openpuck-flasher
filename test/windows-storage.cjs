@@ -12,10 +12,16 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--create-fixture')) {
     const data = await codec.encode(value);
     assert(!data.includes(value));
+    assert.equal(await codec.decode(data), value);
+    console.log("PASS in-session Windows encryption");
     fs.writeFileSync(file, data, {flag:'wx'});
   } else {
-    assert.equal(await codec.decode(fs.readFileSync(file)), value);
+    assert(await safeStorage.isAsyncEncryptionAvailable());
+    const data = fs.readFileSync(file);
+    assert.equal((await safeStorage.decryptStringAsync(data)).result, value);
+    assert.equal(await codec.decode(data), value);
     console.log('PASS Windows protected data read in a new process');
   }
-  app.exit(0);
+  // Let Chromium flush the profile key to Local State before the next launch.
+  app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
