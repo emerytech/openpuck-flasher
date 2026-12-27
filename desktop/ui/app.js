@@ -37,6 +37,7 @@ function render(s) {
   $('flash-error').hidden = !s.error; $('flash-error').textContent = s.error || '';
   $('scan-error').hidden = !s.scanError; $('scan-error').textContent = s.scanError || '';
   $('count').textContent = s.count;
+  $('privacy').hidden = !s.store;
   $('version').textContent = 'PREVIEW ' + s.version;
   $('platform').textContent = ({darwin:'macOS',win32:'Windows',linux:'Linux'})[s.platform] || s.platform;
   $('log').textContent = s.log.map(x => `${x.time}  ${x.message}`).join('\n') || 'Waiting for your first connection.';
@@ -50,5 +51,16 @@ $('choose').onclick = () => window.flasher.chooseFile().catch(message);
 $('clear-target').onclick = () => window.flasher.configure({target: null, auto: false}).catch(message);
 $('flash').onclick = () => window.flasher.flash(currentState.selected).catch(message);
 $('copy').onclick = async () => { try { await window.flasher.copyLog(); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy log', 1500); } catch(e) { message(e); } };
+$('privacy').ontoggle = async () => {
+  if (!$('privacy').open || $('privacy-text').childElementCount) return;
+  try {
+    const text = await window.flasher.privacy();
+    for (const line of text.split(/\r?\n/).filter(Boolean)) {
+      const el = document.createElement(line.startsWith('#') ? 'h3' : 'p');
+      el.textContent = line.replace(/^#+ /, '').replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)');
+      $('privacy-text').append(el);
+    }
+  } catch (e) { message(e); }
+};
 window.flasher.subscribe(render);
 window.flasher.state().then(render).catch(message);

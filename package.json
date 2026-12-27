@@ -13,9 +13,11 @@
     "test:ui": "node test/ui-smoke.cjs",
     "test:inspect": "node test/inspect-ui.cjs",
     "test:pairing": "node test/pairing-ui.cjs",
-    "test:advanced": "node test/advanced-ui.cjs"
+    "test:advanced": "node test/advanced-ui.cjs",
+    "store:build": "node store/build.cjs"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.2.2",
     "electron-builder": "26.18.0",
     "playwright": "^1.64.1",
