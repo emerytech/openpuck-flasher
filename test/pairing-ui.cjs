@@ -35,6 +35,16 @@ const path = require('node:path');
     await page.waitForFunction(()=>document.querySelector('#pair-detail').textContent.includes('verified and saved'));
     const result=await page.evaluate(()=>({settings:window.savedSettings,commands:window.pairCommands,usb:window.simulatedCommands}));
     assert.equal(result.settings['esb/bond'].length,24);assert.deepEqual(result.settings['user/wireless_transport'],[2]);assert.ok(result.commands.includes(0x95));assert.ok(result.usb.includes(0x0e));
+    // A second pairing of the same devices must leave both records untouched.
+    await page.evaluate(()=>{ window.pairCommands=[]; window.simulatedCommands=[]; });
+    await page.locator('#prepare-pair').click();
+    await page.waitForFunction(()=>!document.querySelector('#pair').hidden);
+    await page.locator('#pair').click();
+    await page.waitForFunction(()=>document.querySelector('#pair-detail').textContent.includes('verified and saved'));
+    const repeated=await page.evaluate(()=>({settings:window.savedSettings,commands:window.pairCommands,usb:window.simulatedCommands}));
+    assert.equal(repeated.usb.includes(0x0d),false);
+    assert.equal(repeated.commands.filter(op=>op===0xee).length,1); // transport only
+    assert.deepEqual(repeated.settings,result.settings);
     await page.locator('#disconnect').click();
     assert.match(await page.locator('#pair-detail').textContent(),/verified and saved/);
     console.log('Simulated pairing passed: discover, read slots, exact identities, readback, commit, selected transport, reboot. No real devices accessed.');

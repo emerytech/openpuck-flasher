@@ -42,8 +42,8 @@ const fakeHid = require('./fake-hid.cjs');
     assert.deepEqual(await expanded(), [false, false, false]);
     assert.equal(await page.locator('.bond-row:visible').count(), 0);
     assert.deepEqual(await cards.locator('summary small').allTextContents(), [
-      'Live slot 3 · 3 free',
-      'Via PUCK slot 3 · Selected slot 1 · 1 free',
+      'Live entry 3 · 3 free',
+      'Via PUCK entry 3 · Selected slot 1 · 1 free',
       'Selected slot 1 · 1 free',
     ]);
     await page.locator('#advanced').evaluate((n) => n.scrollIntoView());
@@ -54,6 +54,9 @@ const fakeHid = require('./fake-hid.cjs');
       page.waitForFunction((t) => document.querySelector('#advanced-status').textContent.includes(t), text);
     const accept = () => page.once('dialog', (dialog) => dialog.accept());
     await receiver.locator('summary').click();
+    assert.equal(await button(receiver, 'Forget').count(), 0);
+    assert.equal(await button(receiver, 'Rename').count(), 0);
+    assert.match(await receiver.textContent(), /read-only until verified/);
     await wireless.locator('summary').press('Enter');
     await pad.locator('summary').click();
     assert.deepEqual(await expanded(), [true, true, true]);
@@ -79,12 +82,12 @@ const fakeHid = require('./fake-hid.cjs');
     await page
       .getByLabel('Controller slot', { exact: true })
       .selectOption({ label: 'USB controller WIRED · slot 2' });
-    await page.getByLabel('Receiver slot', { exact: true }).selectOption({ label: 'Receiver PUCK · slot 4' });
+    await page.getByLabel('Receiver slot', { exact: true }).selectOption({ label: 'Receiver PUCK · entry 4' });
     accept();
     await button(page, 'Pair selected slots').click();
     await status('Both slots verified');
     assert.deepEqual(await expanded(), [false, false, false]);
-    assert.equal(await receiver.locator('small').textContent(), 'Live slot 3 · 2 free');
+    assert.equal(await receiver.locator('small').textContent(), 'Live entry 3 · 2 free');
     assert.equal(await pad.locator('small').textContent(), 'Selected slot 1 · 0 free');
     await pad.locator('summary').click();
     accept();

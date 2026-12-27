@@ -20,6 +20,8 @@
       const record = Array.from(await command(dev, 0xa3, [], true, 2));
       const live = await command(dev, 0xb4, [], true, 2);
       if (record.length !== 24 || live.length !== 1) throw new Error('Incomplete receiver reply.');
+      if (!record.slice(0, 8).some(Boolean) && record.some(Boolean))
+        throw new Error('Unrecognized receiver record. Pairing stopped.');
       slots.push({
         slot: slots.length,
         used: record.slice(0, 8).some(Boolean),
@@ -28,6 +30,29 @@
       });
     }
     return slots;
+  }
+  // WebHID enumeration order can change after reconnect. Only a matching
+  // OpenPuck export can establish which physical slot an interface controls.
+  async function mapReceiver(device, slots) {
+    const usb = device.transport;
+    if (usb?.identity()?.serial !== device.serial) return;
+    let exported;
+    try {
+      exported = P.bonds(await usb.getBonds());
+    } catch {
+      return; // Unavailable or older firmware. Keep occupied entries read-only.
+    }
+    if (usb.identity()?.serial !== device.serial) return;
+    const used = exported.filter((r) => r.used);
+    const occupied = slots.filter((r) => r.used);
+    if (used.length !== occupied.length) throw new Error(failure);
+    if (used.some((r) => !occupied.some((h) => equal(h.record, r.record)))) throw new Error(failure);
+    const positions = occupied.map((r) => {
+      const matches = used.filter((e) => equal(e.record, r.record));
+      return matches.length === 1 ? matches[0].slot : undefined;
+    });
+    if (positions.includes(undefined) || new Set(positions).size !== occupied.length) return;
+    occupied.forEach((r, i) => (r.physical = positions[i]));
   }
   async function readPad(dev) {
     const mode = await command(dev, 0xed, new TextEncoder().encode('user/wireless_transport\0'), true);
@@ -40,6 +65,7 @@
         throw new Error(failure);
     }
     const slots = device.puck ? await readPuck(device.devs) : await readPad(device.devs[0]);
+    if (device.puck) await mapReceiver(device, slots);
     if (device.via) {
       const [link] = await readPuck(device.devs);
       if (
@@ -52,7 +78,7 @@
     }
     return slots;
   }
-  async function adopt(picked, metadata, puck) {
+  async function adopt(picked, metadata, puck, transport) {
     const valid = picked.filter(
       (d) =>
         d.vendorId === 0x28de &&
@@ -86,7 +112,7 @@
           : 'Could not read the USB controller. Check its power and cable, then close Steam.',
       );
     }
-    return { devs, serial: id, puck };
+    return { devs, serial: id, puck, transport };
   }
   function paired(device, controller) {
     return (
@@ -112,6 +138,8 @@
       ];
     }
     if (!row.used) throw new Error('This slot is empty.');
+    if (device.puck && row.physical === undefined)
+      throw new Error('Connect this OpenPuck in Inspect & test and refresh to verify its slots.');
     if (action === 'rename') {
       if (!/^[ -~]{1,15}$/.test(value) || value.trim() !== value)
         throw new Error('Enter 1–15 printable ASCII characters, without spaces at either end.');
@@ -138,6 +166,8 @@
       const fresh = await read(device);
       if (!sameTable(fresh, device.slots) || fresh.some((r, i) => r.active !== device.slots[i].active))
         throw new Error(failure);
+      if (device.puck && fresh.some((r, i) => r.physical !== device.slots[i].physical))
+        throw new Error(failure);
       expected.set(device, fresh);
     }
     await backup(Array.from(expected, ([d, slots]) => ({ serial: d.serial, receiver: d.puck, slots })));
@@ -161,7 +191,7 @@
       );
     }
   }
-  function attach({ cleanup, setBusy, blocked }) {
+  function attach({ cleanup, setBusy, blocked, transport }) {
     const el = (id) => document.getElementById(id);
     const status = (msg) => {
       el('advanced-status').textContent = msg;
@@ -180,6 +210,8 @@
     };
     const title = (d) =>
       (d.puck ? 'Receiver ' : d.via ? 'Wireless controller ' : 'USB controller ') + d.serial;
+    const position = (d, r) =>
+      d.puck && r.physical === undefined ? 'entry ' + (r.slot + 1) : 'slot ' + ((r.physical ?? r.slot) + 1);
     let visible = [],
       running = false;
     async function operation(fn) {
@@ -235,14 +267,13 @@
               devs: [dev],
               serial: await identify(dev, 1),
               via: d.serial,
-              link: r.slot + 1,
+              link: position(d, r),
             };
             pad.slots = await read(pad);
             if (!devices.has(pad.serial)) visible.push(pad);
           } catch {
             errors.push(
-              'Slot ' +
-                (r.slot + 1) +
+              title(d) + ' ' + position(d, r) +
                 ' did not answer wirelessly. Connect the controller by USB or update the receiver.',
             );
           }
@@ -264,7 +295,7 @@
         })),
       });
       if (!picked.length) throw new Error('No device selected. Check USB access and try again.');
-      const device = await adopt(picked, await window.flasher.hidSelection(), puck);
+      const device = await adopt(picked, await window.flasher.hidSelection(), puck, transport);
       const old = devices.get(device.serial);
       if (old) for (const d of old.devs) if (!device.devs.includes(d)) await d.close().catch(() => {});
       devices.set(device.serial, device);
@@ -272,7 +303,9 @@
     }
     function edit(action, d, i, value = '', ctrl, j) {
       if (running || blocked()) return;
-      const side = title(d) + ' · slot ' + (i + 1);
+      const row = d.slots[i];
+      const name = row.used ? serial(row.record.slice(8)) : '';
+      const side = title(d) + ' · ' + position(d, row) + (name ? ' “' + name + '”' : '');
       const message =
         action === 'forget'
           ? 'Forget ' + side + '? Only this side will be cleared.'
@@ -307,12 +340,9 @@
     }
     function slotSummary(d) {
       const info = [];
-      if (d.via) info.push('Via ' + d.via + ' slot ' + d.link);
-      const active = d.slots.filter((r) => r.active).map((r) => r.slot + 1);
-      if (active.length) {
-        const label = d.puck ? 'Live' : 'Selected';
-        info.push(label + (active.length === 1 ? ' slot ' : ' slots ') + active.join(', '));
-      }
+      if (d.via) info.push('Via ' + d.via + ' ' + d.link);
+      const active = d.slots.filter((r) => r.active).map((r) => position(d, r));
+      if (active.length) info.push((d.puck ? 'Live ' : 'Selected ') + active.join(', '));
       info.push(d.slots.filter((r) => !r.used).length + ' free');
       return info.join(' · ');
     }
@@ -331,22 +361,27 @@
         const summary = node('summary');
         summary.append(node('strong', title(d)), node('small', slotSummary(d)));
         card.append(summary);
+        if (d.puck && d.slots.some((r) => r.used && r.physical === undefined)) {
+          card.append(node('p', 'Receiver entries are read-only until verified. Connect this OpenPuck above and refresh. Valve receivers do not provide slot verification.', 'fine'));
+        }
         for (const r of d.slots) {
           const i = r.slot,
             row = node('div', null, 'bond-row');
           const label = serial(r.record.slice(8));
-          row.append(
-            node('span', 'Slot ' + (i + 1) + (r.active ? (d.puck ? ' · live' : ' · selected') : '')),
-          );
+          const location = position(d, r);
+          row.append(node('span', location[0].toUpperCase() + location.slice(1) +
+            (r.active ? (d.puck ? ' · live' : ' · selected') : '')));
           if (!r.used) {
             row.append(node('span', 'Empty', 'mint'));
             (d.puck ? freeP : freeC).push([d, i]);
+          } else if (d.puck && r.physical === undefined) {
+            row.append(node('span', label || 'Unnamed'));
           } else {
             const input = node('input');
             input.value = label;
             input.maxLength = 15;
             input.placeholder = 'Unnamed';
-            input.setAttribute('aria-label', title(d) + ' slot ' + (i + 1) + ' name');
+            input.setAttribute('aria-label', title(d) + ' ' + location + ' name');
             row.append(
               input,
               button('Rename', () => edit('rename', d, i, input.value)),
@@ -372,7 +407,7 @@
       if (receivers.length) {
         const fill = (select, rows) => {
           select.replaceChildren();
-          rows.forEach(([d, i], n) => select.add(new Option(title(d) + ' · slot ' + (i + 1), String(n))));
+          rows.forEach(([d, i], n) => select.add(new Option(title(d) + ' · ' + position(d, d.slots[i]), String(n))));
         };
         const p = node('select'),
           c = node('select');

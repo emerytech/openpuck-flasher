@@ -87,9 +87,10 @@ puck in **Inspect & test**, then click **Find USB controller**. The utility read
 both devices, displays their exact serial numbers and chosen slots, and enables
 **Pair controller**. One click writes and verifies the pairing on both sides.
 
-Occupied slots belonging to other devices are never overwritten. An existing
-pairing between these same devices can be repaired; otherwise a free slot is
-required on both. Original records and the controller transport setting are saved
+Occupied slots belonging to other devices are never overwritten. Only a shared
+pairing record proves an existing pairing. A matching name alone stops direct
+pairing. Use Advanced pairing to review the devices or pair two empty slots.
+Original records and the controller transport setting are saved
 to `pairing-backups/` under the app's user-data directory before writes. These
 files contain pairing keys and should be kept private. They are diagnostic backups,
 not an automatic restore feature. No factory reset or erase command is sent.
@@ -98,7 +99,7 @@ The controller uses WebHID feature reports; the puck uses its WebUSB bond export
 and single-slot write/commit commands. The wire protocol is described in the
 upstream `ReversePuck/scpair.py` and `OpenPuck/webusb_config.cpp`. Commands have
 read-back checks and a timeout. If a transfer fails midway, the app reports a
-partial pairing and lets the same-device retry reuse the existing key.
+partial pairing. Reconnect both devices and review Advanced pairing before retrying.
 
 After successful record verification the puck and controller reboot. Unplug only
 the controller's cable, reconnect the inspector to the puck, and run the wireless
@@ -108,7 +109,7 @@ check. Record verification is not itself proof of a working radio connection.
 
 Open **Inspect & test → Advanced pairing** and close Steam. Choose **Add
 receiver** for a Steam-mode OpenPuck or compatible Valve receiver, or **Add USB
-controller** for a powered controller on a data cable. You can manage slots
+controller** for a powered controller on a data cable. You can pair empty slots
 without connecting the firmware inspector. The receiver must expose four
 readable HID interfaces. Wireless commands need an active link and a receiver
 that forwards controller settings. If a controller does not appear, try USB.
@@ -116,6 +117,13 @@ that forwards controller settings. If a controller does not appear, try USB.
 Each device starts collapsed. Expand its row to manage slots, or use **Pair
 using empty slots** with the rows closed. Refreshing keeps your expanded rows
 open. Closing **Advanced pairing** releases all devices.
+
+Receiver **entries** are numbered for this connection only. USB interfaces can
+appear in a different order each time. To rename or forget an occupied receiver
+slot, connect the same OpenPuck in the inspector and press **Refresh**. The utility
+shows physical slot numbers only for records uniquely matched to the receiver’s
+export. Unverified records remain read-only, including those on Valve receivers.
+You can still pair into empty entries or manage the controller’s own slots.
 
 - Rename a pairing on either side with up to 15 printable ASCII characters.
   The device keeps its pairing even if both names change.

@@ -16,18 +16,19 @@
     const matches = puckBonds.flatMap(p => controllerBonds
       .filter(c => p.used && c.used && equal(p.record.slice(0,8), c.record.slice(0,8))).map(c => [p,c]));
     if (matches.length > 1) throw new Error('Multiple matching records. Review Advanced pairing.');
-    function existing(rows, id) {
-      const found = rows.filter(r => r.used && serial(r.record.slice(8)) === id);
-      if (found.length > 1) throw new Error('Ambiguous pairing names. Review Advanced pairing.');
-      return found[0] || rows.find(r => !r.used);
+    // Display names can be edited on either side. An unmatched label is
+    // insufficient evidence to reuse a pairing, even if it looks like a serial.
+    function free(rows, id) {
+      if (rows.some(r => r.used && serial(r.record.slice(8)) === id))
+        throw new Error('A name matches but the pairing does not. Review Advanced pairing before making changes.');
+      return rows.find(r => !r.used);
     }
-    const [p,c] = matches[0] || [existing(puckBonds, controllerSerial), existing(controllerBonds, puckSerial)];
-    if (!matches.length && p?.used && c?.used) throw new Error('Conflicting pairing records. Review Advanced pairing.');
+    const [p,c] = matches[0] || [free(puckBonds, controllerSerial), free(controllerBonds, puckSerial)];
     if (!p) throw new Error('All four puck slots are occupied. No existing pairing was changed.');
     if (!c) throw new Error('Both controller slots are occupied. No existing pairing was changed. Choose a slot to replace in Steam, or use another controller.');
-    const key = c.used ? c.record.slice(0,8) : p.used ? p.record.slice(0,8) : Array.from(random);
+    const key = p.used ? p.record.slice(0,8) : Array.from(random);
     if (key.length !== 8 || key.every(x=>x===0)) throw new Error('Invalid pairing key.');
-    return {puckSerial,controllerSerial,puckSlot:p.slot,controllerSlot:c.slot,puckRecord:p.used?p.record:[...key,...serialBytes(controllerSerial)],controllerRecord:c.used?c.record:[...key,...serialBytes(puckSerial)],beforePuck:p.record,beforeController:c.record};
+    return {existing:p.used,puckSerial,controllerSerial,puckSlot:p.slot,controllerSlot:c.slot,puckRecord:p.used?p.record:[...key,...serialBytes(controllerSerial)],controllerRecord:c.used?c.record:[...key,...serialBytes(puckSerial)],beforePuck:p.record,beforeController:c.record};
   }
   async function bounded(promise) {
     let timer;
@@ -120,11 +121,12 @@
           !sameTable(freshPuck,prepared.backup.puckBonds) || !sameTable(freshController,prepared.backup.controllerBonds))throw new Error('A pairing slot changed. Read the devices again before pairing.');
         await window.flasher.backupPairing(prepared.backup);
         status('Saving pairing records. Keep both USB cables connected…');
-        wrote=true;await transport.send([0x0d,prepared.puckSlot,1,...prepared.puckRecord]);
+        wrote=true;
+        if(!prepared.existing)await transport.send([0x0d,prepared.puckSlot,1,...prepared.puckRecord]);
         const check=bonds(await transport.getBonds());
         freshPuck[prepared.puckSlot]={used:true,record:prepared.puckRecord};
         if(!sameTable(check,freshPuck))throw new Error('Puck pairing read-back did not match.');
-        await writeSetting(controller,keyName(prepared.controllerSlot),prepared.controllerRecord);
+        if(!prepared.existing)await writeSetting(controller,keyName(prepared.controllerSlot),prepared.controllerRecord);
         await writeSetting(controller,encoder.encode('user/wireless_transport\0'),[prepared.controllerSlot+2]);
         freshController[prepared.controllerSlot]={used:true,record:prepared.controllerRecord};
         if(!sameTable(await readController(controller),freshController))throw new Error('Controller slots changed unexpectedly.');
@@ -134,10 +136,10 @@
         paired=true;
         status('Pairing records verified and saved. Unplug only the controller’s USB cable, leave the puck plugged in, then Connect puck and run the wireless check.');
         await cleanup();
-      }catch(e){status((wrote?'Pairing is incomplete; records may have been partially written. Original records were saved locally. Reconnect both devices and use Find USB controller to recover. ':'')+e.message);}
+      }catch(e){status((wrote?'Pairing is incomplete; records may have been partially written. Original records were saved locally. Reconnect both devices and review Advanced pairing. ':'')+e.message);}
       finally{if(locked)await window.flasher.pairLock(false).catch(()=>{});setBusy(false);}
     };
-    root.advancedPairing.attach({cleanup,setBusy,blocked:()=>busy||transport.blocked()});
+    root.advancedPairing.attach({cleanup,setBusy,transport,blocked:()=>busy||transport.blocked()});
     return { get busy(){return busy;}, disconnected(){if(!busy){cleanup();if(!paired)status('Connect the puck to pair a USB controller.');}} };
   }
   const api={bonds,plan,command,readController,writeSetting,attach,serial,serialBytes,equal,keyName,sameTable};

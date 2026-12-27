@@ -4,6 +4,16 @@ const P = require('../desktop/ui/pairing.js');
 const A = require('../desktop/ui/advanced.js');
 const mock = require('./fake-hid.cjs');
 
+function inspector(f) {
+  return {
+    identity: () => ({ serial: 'PUCK' }),
+    async getBonds() {
+      const mask = f.receiver.reduce((bits, r, i) => bits | (r.some(Boolean) ? 1 << i : 0), 0);
+      return Uint8Array.from([1, mask, ...f.receiver.flat()]);
+    },
+  };
+}
+
 test('four receiver interfaces and empty-slot pairing preserve existing pairings', async () => {
   const f = mock();
   await assert.rejects(A.adopt(f.puck.slice(1), {}, true), /four receiver/);
@@ -45,7 +55,7 @@ test('four receiver interfaces and empty-slot pairing preserve existing pairings
 
 test('live controller can be renamed and moved over the radio, receiver clear is one-sided', async () => {
   const f = mock();
-  const p = await A.adopt(f.puck, {}, true);
+  const p = await A.adopt(f.puck, {}, true, inspector(f));
   const c = { serial: 'AIRPAD', via: 'PUCK', devs: [f.puck[2]], puck: false };
   c.slots = await A.read(c);
   p.slots = await A.read(p);
@@ -92,4 +102,54 @@ test('RF query tolerates a pending GET without sending the SET again', async () 
   };
   assert.deepEqual(Array.from(await P.command(hid, 0xed, [], true)), [3]);
   assert.equal(sets, 1);
+});
+
+test('shuffled HID interfaces require a unique physical slot match for destructive edits', async () => {
+  const f = mock();
+  f.receiver[0] = f.bond(3, 'Other');
+  const usb = inspector(f);
+  const shuffled = [f.puck[2], f.puck[1], f.puck[0], f.puck[3]];
+  const rx = await A.adopt(shuffled, {}, true, usb);
+  rx.slots = await A.read(rx);
+  assert.deepEqual(rx.slots.map((r) => r.physical), [2, undefined, 0, undefined]);
+  const change = A.changes('forget', rx, 0);
+  usb.identity = () => ({ serial: 'OTHER' });
+  await assert.rejects(A.apply(change, async () => {}), /changed/);
+  rx.slots = await A.read(rx);
+  assert.throws(() => A.changes('forget', rx, 0), /verify/);
+  assert.throws(() => A.changes('rename', rx, 0, 'New'), /verify/);
+  assert.deepEqual(f.writes, []);
+  rx.transport = inspector(f);
+  rx.slots = await A.read(rx);
+  const target = rx.slots.find((r) => r.physical === 0);
+  await A.apply(A.changes('forget', rx, target.slot), async () => {});
+  assert.deepEqual(f.receiver[0], f.empty());
+  assert.deepEqual(f.receiver[2], f.bond(7, 'Den'));
+  assert.deepEqual(f.writes, [[2, 0xa2, 0]]);
+});
+
+test('duplicate or unavailable receiver records cannot be destructively edited', async () => {
+  const f = mock();
+  f.receiver[0] = f.receiver[2].slice();
+  const rx = await A.adopt(f.puck, {}, true, inspector(f));
+  rx.slots = await A.read(rx);
+  assert.throws(() => A.changes('forget', rx, 0), /verify/);
+  f.receiver[0] = f.empty();
+  rx.transport.getBonds = async () => {throw new Error('not available');};
+  rx.slots = await A.read(rx);
+  assert.throws(() => A.changes('forget', rx, 2), /verify/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('unrecognized receiver records cannot be used as empty slots', async () => {
+  const f = mock();
+  const rx = await A.adopt(f.puck, {}, true, inspector(f));
+  f.receiver[0] = f.bond(0, 'Label');
+  await assert.rejects(A.read(rx), /Unrecognized/);
+  f.receiver[0] = f.empty();
+  const other = mock();
+  other.receiver[0] = other.bond(4, 'Office');
+  rx.transport = inspector(other);
+  await assert.rejects(A.read(rx), /changed/);
+  assert.deepEqual(f.writes, []);
 });
