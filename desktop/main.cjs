@@ -3,6 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const core = require('./core.cjs');
+const target = require('./target.cjs');
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let win, localFile, hidSelection, pairing = false, busy = false, scanning = false;
@@ -12,52 +13,76 @@ const attempted = new Set();
 const uiURL = pathToFileURL(path.join(__dirname, 'ui/index.html')).href;
 function emit() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function log(message) { state.log.push({ time: new Date().toLocaleTimeString(), message }); state.log = state.log.slice(-200); emit(); }
+function selection() {
+  const valid = target.eligible(state.boards, state.target);
+  if (!valid.some(b => b.deviceId === state.selected)) state.selected = valid.length === 1 ? valid[0].deviceId : '';
+  state.scanError = state.boards.some(b => !b.deviceId) ? 'Cannot identify a bootloader drive. Reconnect and mount it to enable writing.' :
+    state.boards.length && !valid.length ? 'No unique matching receiver. Check your selected board and disconnect any others.' : '';
+}
 async function scan() {
   if (scanning || busy || pairing) return;
   scanning = true;
   try {
-    const previous = new Set(state.boards.map(b => b.id));
-    state.boards = await core.discover();
-    if (state.boards.some(b => !previous.has(b.id))) { state.phase = 'idle'; state.error = ''; state.progress = 0; }
-    state.scanError = '';
-    const ids = new Set(state.boards.map(b => b.id));
-    for (const id of attempted) if (!ids.has(id)) attempted.delete(id);
-    if (!ids.has(state.selected)) state.selected = state.boards.length === 1 ? state.boards[0].id : '';
+    const boards = await core.discover();
+    if (busy || pairing) return;
+    const previous = new Set(state.boards.map(b => b.deviceId));
+    state.boards = boards;
+    if (boards.some(b => !previous.has(b.deviceId))) { state.phase = 'idle'; state.error = ''; state.progress = 0; }
+    selection();
     emit();
-    if (state.auto && state.boards.length === 1 && !attempted.has(state.selected)) await flash();
-  } catch (e) { state.scanError = core.friendlyError(e); emit(); }
+    if (state.auto && boards.length === 1 && state.selected && !attempted.has(state.selected)) await flash(state.selected);
+  } catch (e) { state.boards = []; state.selected = ''; state.scanError = core.friendlyError(e); emit(); }
   finally { scanning = false; }
 }
-async function flash() {
+// Ask the trusted inspector for a fresh WebUSB inventory or build report.
+// USB device counts alone cannot identify the receiver that just rebooted.
+let challenge, nextId = 0;
+function probe(serial, inspect) {
+  return new Promise(resolve => {
+    const id = ++nextId;
+    const finish = report => { clearTimeout(timer); challenge = null; resolve(report); };
+    const timer = setTimeout(() => finish(null), 2500);
+    challenge = { id, finish };
+    win.webContents.send('probe', { id, serial, inspect });
+  });
+}
+async function flash(expectedId) {
   if (busy || pairing) return;
-  const board = state.boards.find(b => b.id === state.selected);
+  const board = target.eligible(state.boards, state.target).find(b => b.deviceId === expectedId && expectedId === state.selected);
   if (!board) throw new Error('Select a connected bootloader board.');
-  busy = true; attempted.add(board.id);
+  busy = true; attempted.add(expectedId);
   state.phase = 'preparing'; state.progress = 0; state.error = ''; emit();
   try {
     const fw = await core.firmware(state.mode, path.join(app.getPath('userData'), 'firmware'), localFile, log);
-    const before = await core.puckCount();
-    state.phase = 'writing'; log(`Writing ${fw.name} to ${board.id}`);
-    let writeError;
+    const before = await probe(board.serial, false);
+    if (before?.matches !== 0) throw new Error('Cannot isolate the selected receiver. Disconnect any other pucks and retry.');
+    state.phase = 'writing'; log(`Writing ${fw.name} to ${board.serial} on ${board.id}`);
     try { await core.writeFirmware(board, fw.data, n => { state.progress = n; emit(); }); }
     catch (e) {
       if (!core.canConfirmReboot(e, state.progress)) throw e;
-      writeError = e; log(`Write interrupted (${e.code}). Checking whether the puck rebooted…`);
+      log(`Board disconnected during sync (${e.code}). Checking the running firmware…`);
     }
+    if (state.progress !== 100) throw new Error('The transfer was incomplete. Reconnect and retry.');
     state.phase = 'confirming'; emit();
-    let gone = false, verified = false;
-    for (let i = 0; i < 25; i++) {
+    let gone = false;
+    const end = Date.now() + 20000;
+    while (Date.now() < end) {
       try { await fs.stat(path.join(board.id, 'INFO_UF2.TXT')); gone = false; }
       catch (e) { if (core.bootloaderMissing(e)) gone = true; else throw e; }
       if (gone) {
-        const count = await core.puckCount();
-        if (state.progress === 100 && before !== null && count !== null && count > before) { verified = true; break; }
+        if (!fw.version) break;
+        const report = await probe(board.serial, true);
+        if (target.verified(board.serial, fw.version, report)) {
+          state.phase = 'success'; state.count++; state.target = ''; state.selected = '';
+          log(`Verified ${board.serial} running OpenPuck ${report.build}.`); return;
+        }
+        if (report?.build || report?.matches > 1) break;
       }
-      await core.delay(800);
+      await core.delay(700);
     }
-    if (verified) { state.phase = 'success'; state.count++; log('Transfer complete. A new Steam Controller Puck was detected over USB. Use Inspect & test to check firmware and controller input.'); }
-    else if (gone && !writeError) { state.phase = 'unconfirmed'; state.auto = false; log('Firmware transferred; bootloader disconnected. Puck identity was not confirmed. Reconnect it and use Inspect & test.'); }
-    else throw writeError || new Error('The board is still in bootloader mode. Reconnect it and retry.');
+    if (!gone) throw new Error('The board is still in bootloader mode. Reconnect it and retry.');
+    state.phase = 'unconfirmed'; state.auto = false; state.selected = '';
+    log(`Transfer ended. Could not verify ${board.serial} running ${fw.version || 'a local image'}. Use Inspect & test before retrying.`);
   } catch (e) { state.phase = 'error'; state.error = core.friendlyError(e); state.auto = false; log(state.error); }
   finally { busy = false; emit(); }
 }
@@ -122,16 +147,23 @@ if (primaryInstance) app.whenReady().then(() => {
   handle('configure', config => {
     if (busy || pairing) throw new Error('Wait for the current device operation to finish.');
     if (['pinned', 'latest', 'local'].includes(config.mode)) state.mode = config.mode;
-    if (typeof config.auto === 'boolean') state.auto = config.auto;
-    if (state.boards.some(b => b.id === config.selected)) state.selected = config.selected;
+    if ('target' in config) {
+      if (config.target !== null && !/^FXB99602[A-F0-9]{5}$/.test(config.target)) throw new Error('Cannot identify this receiver for a firmware update.');
+      state.target = config.target || ''; state.phase = 'idle'; state.auto = false; state.error = '';
+      selection();
+    }
+    if (typeof config.auto === 'boolean') state.auto = !state.target && state.mode !== 'local' && config.auto;
+    if (state.mode === 'local') state.auto = false;
+    if (target.eligible(state.boards, state.target).some(b => b.deviceId === config.selected)) state.selected = config.selected;
     emit(); return state;
   });
   handle('choose-file', async () => {
     if (busy) return;
     const result = await dialog.showOpenDialog(win, { filters: [{ name: 'UF2 firmware', extensions: ['uf2'] }], properties: ['openFile'] });
-    if (!result.canceled) { localFile = result.filePaths[0]; state.localName = path.basename(localFile); state.mode = 'local'; emit(); }
+    if (!result.canceled) { localFile = result.filePaths[0]; state.localName = path.basename(localFile); state.mode = 'local'; state.auto = false; emit(); }
   });
   handle('flash', flash);
+  handle('probe-report', result => { if (challenge && challenge.id === result.id) challenge.finish(result.report); });
   handle('inspect-log', text => { if (typeof text === 'string' && text.length <= 2000) log('Inspect: ' + text); });
   handle('copy-log', () => clipboard.writeText(state.log.map(x => `${x.time} ${x.message}`).join('\n')));
   handle('latest-release', async () => {

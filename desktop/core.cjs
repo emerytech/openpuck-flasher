@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
+const usb = require('./target.cjs');
 const PIN = Object.freeze({ name: 'OpenPuck-0.9.40-standard.uf2', sha: 'ee2de6a415f87cacc2999893fd7803462a6d76f1ad4acbcd7962f0115575f478', url: 'https://github.com/emerytech/openpuck/releases/download/0.9.40/OpenPuck-0.9.40-standard.uf2' });
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
@@ -49,25 +50,12 @@ async function identify(root) {
 async function discover() {
   const roots = await mountRoots();
   const results = await Promise.allSettled(roots.map(identify));
-  return results.filter(r => r.status === 'fulfilled').map(r => r.value);
-}
-async function puckCount() {
-  try {
-    if (process.platform === 'darwin') {
-      const { stdout } = await run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-w', '0'], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-      return (stdout.match(/"USB Product Name" = "Steam Controller Puck"/g) || []).length;
-    }
-    if (process.platform === 'win32') {
-      const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "@(Get-PnpDevice -PresentOnly | Where-Object {$_.InstanceId -like 'USB\\VID_28DE&PID_1304\\*'}).Count"], { timeout: 8000, windowsHide: true });
-      const count = Number(stdout.trim());
-      return Number.isFinite(count) ? count : null;
-    }
-    const devices = await fs.readdir('/sys/bus/usb/devices');
-    const matches = await Promise.all(devices.map(async d => {
-      try { const [v, p] = await Promise.all(['idVendor', 'idProduct'].map(f => fs.readFile(`/sys/bus/usb/devices/${d}/${f}`, 'utf8'))); return v.trim() === '28de' && p.trim() === '1304'; } catch { return false; }
-    }));
-    return matches.filter(Boolean).length;
-  } catch { return null; }
+  return Promise.all(results.filter(r => r.status === 'fulfilled').map(async ({value: board}) => {
+    try {
+      const deviceId = await usb.readId(board.id);
+      return { ...board, deviceId, serial: usb.serialFor(deviceId) };
+    } catch { return board; } // Retain the drive in the UI, but never enable writing.
+  }));
 }
 async function linuxControllerSerial(productId, root = '/sys/bus/usb/devices') {
   if (![0x1301,0x1302,0x1303,0x1205].includes(productId)) return null;
@@ -89,8 +77,9 @@ function bootloaderMissing(error, platform = process.platform) {
     (platform === 'win32' && error.code === 'EINVAL' && error.syscall === 'stat');
 }
 function canConfirmReboot(error, progress, platform = process.platform) {
+  if (progress !== 100 || error.syscall !== 'fsync') return false;
   return ['EIO', 'ENODEV', 'ENOENT', 'ENXIO'].includes(error.code) ||
-    (platform === 'win32' && progress === 100 && error.code === 'UNKNOWN' && error.syscall === 'fsync');
+    (platform === 'win32' && error.code === 'UNKNOWN');
 }
 function friendlyError(error, platform = process.platform) {
   if (['EACCES', 'EPERM'].includes(error.code)) return platform === 'darwin'
@@ -117,23 +106,26 @@ async function firmware(mode, cache, localFile, log) {
     if ((await fs.stat(localFile)).size > 4000000) throw new Error('Firmware file is too large.');
     const data = await fs.readFile(localFile); verify(data); return { data, name: path.basename(localFile) };
   }
-  let asset = PIN;
+  let asset = PIN, version = '0.9.40';
   if (mode === 'latest') {
     const release = JSON.parse((await fetchBytes('https://api.github.com/repos/emerytech/openpuck/releases/latest', 2000000)).toString());
     const a = release.assets?.find(a => /^OpenPuck-[\w.-]+-standard\.uf2$/.test(a.name));
     if (!a || !a.browser_download_url.startsWith('https://github.com/emerytech/openpuck/releases/download/')) throw new Error('No supported firmware found in the latest release.');
+    version = release.tag_name;
+    if (!/^v?\d+\.\d+\.\d+$/.test(version) || a.name.replace(/^OpenPuck-v?/, '').replace(/-standard\.uf2$/, '') !== version.replace(/^v/, '')) throw new Error('Firmware asset does not match its release tag.');
     asset = { name: a.name, url: a.browser_download_url, sha: a.digest?.startsWith('sha256:') ? a.digest.slice(7) : undefined };
   }
   await fs.mkdir(cache, { recursive: true });
   const cached = path.join(cache, asset.name);
-  try { const data = await fs.readFile(cached); verify(data, asset.sha); log(`Verified cached ${asset.name}`); return { data, name: asset.name }; } catch {}
+  try { const data = await fs.readFile(cached); verify(data, asset.sha); log(`Verified cached ${asset.name}`); return { data, name: asset.name, version }; } catch {}
   log(`Downloading ${asset.name}`);
   const data = await fetchBytes(asset.url); verify(data, asset.sha);
   await fs.writeFile(cached + '.tmp', data); await fs.rename(cached + '.tmp', cached);
-  return { data, name: asset.name };
+  return { data, name: asset.name, version };
 }
-async function writeFirmware(board, data, progress) {
+async function writeFirmware(board, data, progress, readId = usb.readId) {
   verify(data);
+  if (!board.deviceId || await readId(board.id) !== board.deviceId) throw new Error('The connected board changed. Select it again.');
   const current = await identify(board.id);
   if (current.device !== board.device || current.info !== board.info) throw new Error('The connected board changed. Select it again.');
   // Exclusive creation avoids following an existing file/symlink on removable media.
@@ -150,4 +142,4 @@ async function writeFirmware(board, data, progress) {
     await file.sync();
   } finally { await file.close().catch(() => {}); }
 }
-module.exports = { linuxControllerSerial, bootloaderMissing, canConfirmReboot, PIN, verify, parseLinuxMounts, identify, discover, puckCount, friendlyError, firmware, writeFirmware, delay };
+module.exports = { linuxControllerSerial, bootloaderMissing, canConfirmReboot, PIN, verify, parseLinuxMounts, identify, discover, friendlyError, firmware, writeFirmware, delay };

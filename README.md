@@ -46,13 +46,15 @@ use GitHub's SHA-256 digest when supplied. Local images have structural validati
 not publisher authentication. Standard updates are intended to preserve settings
 and pairings; factory-reset UF2 files are not supported.
 
-Batch mode attempts each connected board once, stops on errors or an unconfirmed
-reboot, and requires a disconnect before automatic reattempt. Manual retry is
-available. Errors remain visible; access denials are never described as reboots.
-A bootloader disappearing alone is not a confirmed successful flash. A newly
-observed Steam Controller Puck USB identity is recorded separately from the
-functional checks in the inspector. Attach only one puck during flash verification
-to avoid ambiguity from other devices being plugged in simultaneously.
+The utility matches the USB drive to the bootloader’s hardware ID and checks it
+again before writing. A successful flash requires a full transfer, the bootloader
+leaving, and a fresh WebUSB status from the same receiver with the expected
+unmodified build. Close other configurators and use Steam / Lizard mode. If
+verification is unavailable, use **Inspect & test** before retrying. A local file
+has no trusted version to compare, so it always requires manual inspection.
+
+Batch mode attempts each hardware ID once per session, with published builds
+only. It stops on errors or an unconfirmed reboot. You can retry manually.
 
 ## Inspect an already-flashed puck
 
@@ -74,9 +76,9 @@ back-four buttons + A recovery chord).
 **Check for updates** compares release-style semantic versions. Hash-only,
 prerelease, and modified builds are reported as unknown; newer builds are never
 labeled outdated. **Prepare firmware update** sends only the documented UF2-reboot
-command, selects latest firmware, and turns batch mode off. The user selects the
-resulting bootloader board and explicitly clicks Flash. Reconnect afterward and
-check the build again. The preview does not implement staged in-place WebUSB
+command, selects latest firmware, and turns batch mode off. The utility only
+enables Flash for a matching bootloader. Use **Cancel targeted update** to
+return to manual board selection. The preview does not implement staged in-place WebUSB
 firmware streaming.
 
 ## Direct controller pairing

@@ -3,8 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { verify, identify, writeFirmware, friendlyError, parseLinuxMounts } = require('../desktop/core.cjs');
+const { verify, identify: identifyVolume, writeFirmware: writeBoard, friendlyError, parseLinuxMounts } = require('../desktop/core.cjs');
 const { parseStatus, compareVersions, Frames } = require('../desktop/ui/protocol.js');
+const id = '0A0B0C0D10203040';
+async function identify(root) { return {...await identifyVolume(root), deviceId: id}; }
+function writeFirmware(board, data, progress) { return writeBoard(board, data, progress, async () => id); }
 function uf2(count = 600) {
   const data = Buffer.alloc(count * 512);
   for (let i=0;i<count;i++) { const b=data.subarray(i*512,(i+1)*512); [0x0a324655,0x9e5d5157,0x2000,0x26000+i*256,256,i,count,0xada52840].forEach((n,j)=>b.writeUInt32LE(n,j*4)); b.writeUInt32LE(0x0ab16f30,508); }
@@ -60,4 +63,11 @@ test('Linux HID serial fallback requires exactly one matching USB controller', a
   assert.equal(await linuxControllerSerial(0x1304,root),null);
   await add('3-1','1302',null);
   assert.equal(await linuxControllerSerial(0x1302,root),null);
+});
+
+test('a different USB serial at the same mount is refused before writing', async t => {
+  const root = await boardFixture(t), board = await identify(root);
+  await assert.rejects(writeBoard(board, uf2(), () => {}, async () => '0B0B0C0D10203040'), /changed/);
+  await assert.rejects(writeBoard(await identifyVolume(root), uf2(), () => {}), /changed/);
+  assert.deepEqual(await fs.readdir(root), ['INFO_UF2.TXT']);
 });
