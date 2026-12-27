@@ -29,3 +29,6 @@
 #pair-select h3 {width:100%;margin:0}
 .advanced select {width:auto;max-width:100%}
 #advanced-status {color:var(--ink)}
+
+#privacy-text{overflow-wrap:anywhere;line-height:1.55;max-width:78ch}
+#privacy-text p{font-size:14px;color:var(--muted)}

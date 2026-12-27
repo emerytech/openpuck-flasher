@@ -4,6 +4,8 @@ Cross-platform desktop preview for flashing and inspecting the Couchside OpenPuc
 fork. The Electron app runs from `desktop/`; the original macOS Swift 1.0 utility
 remains in `src/` and `build.sh`.
 
+See [Microsoft Store packaging](docs/MICROSOFT-STORE.md) and the [Windows Store privacy notice](docs/STORE-PRIVACY.md) for the separate MSIX edition.
+
 ## Run the desktop preview
 
 Requires Node.js 22+ and npm:

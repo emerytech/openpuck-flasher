@@ -4,8 +4,12 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-function location(folder, serial) {
+function location(folder, serial, protection) {
   if (typeof serial !== 'string' || !/^[A-Z0-9]{1,16}$/.test(serial)) throw new Error('Invalid controller identity.');
+  if (protection) {
+    const key = crypto.createHash('sha256').update(serial).digest('hex');
+    return path.join(folder, 'pending-swap-' + key + '.encrypted');
+  }
   return path.join(folder, 'pending-swap-' + serial + '.json');
 }
 function valid(r) {
@@ -19,8 +23,8 @@ function validOriginal(target, records) {
   return (target === 0 || target === 1) && Array.isArray(records) && records.length === 2 &&
     records.every(valid) && !records[0].slice(0, 8).every((v, i) => records[1][i] === v);
 }
-async function pending(folder, { action, serial, target, records }) {
-  const file = location(folder, serial);
+async function pending(folder, { action, serial, target, records }, protection) {
+  const file = location(folder, serial, protection);
   if (action === 'clear') {
     await fs.rm(file, { force: true });
     return;
@@ -28,11 +32,13 @@ async function pending(folder, { action, serial, target, records }) {
   if (action === 'save') {
     if (!validOriginal(target, records)) throw new Error('Two distinct occupied slots are required.');
     await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+    const json = JSON.stringify({ serial, target, records, checksum: checksum(serial, target, records) });
+    const bytes = protection ? await protection.encode(json) : json;
     const tmp = file + '.' + crypto.randomUUID();
     const handle = await fs.open(tmp, 'wx', 0o600);
     try {
       try {
-        await handle.writeFile(JSON.stringify({ serial, target, records, checksum: checksum(serial, target, records) }));
+        await handle.writeFile(bytes);
         await handle.sync();
       } finally { await handle.close(); }
       await fs.rename(tmp, file);
@@ -47,8 +53,9 @@ async function pending(folder, { action, serial, target, records }) {
       !records.every(valid) || !records[0].every((v, i) => records[1][i] === v)) return null;
   try {
     const st = await fs.lstat(file);
-    if (!st.isFile() || st.size > 1024) return null;
-    const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (!st.isFile() || st.size > (protection ? 8192 : 1024)) return null;
+    const bytes = await fs.readFile(file);
+    const saved = JSON.parse(protection ? await protection.decode(bytes) : bytes.toString('utf8'));
     if (saved?.serial !== serial || !validOriginal(saved.target, saved.records) ||
         saved.checksum !== checksum(serial, saved.target, saved.records) ||
         !saved.records[1 - saved.target].every((v, i) => records[0][i] === v)) return null;

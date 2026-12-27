@@ -15,6 +15,10 @@ function serialFor(id) {
   return 'FXB99602' + suffix.toString(16).toUpperCase().padStart(5, '0');
 }
 
+function powerShell() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 function windowsScript(root) {
   if (!/^[a-z]:\\$/i.test(root)) throw new Error('Expected a removable drive letter.');
   // Follow the selected USBSTOR disk past at most one composite MI_nn interface.
@@ -75,8 +79,9 @@ async function readId(root) {
   const opts = { timeout: 8000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   try {
     if (process.platform === 'win32') {
-      const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      return deviceId((await run(ps, ['-NoProfile', '-NonInteractive', '-Command', windowsScript(root)], opts)).stdout);
+      const store = require('./store.cjs');
+      if (store.packaged) return deviceId(await store.id(root));
+      return deviceId((await run(powerShell(), ['-NoProfile', '-NonInteractive', '-Command', windowsScript(root)], opts)).stdout);
     }
     if (process.platform === 'darwin') {
       const info = await run('/usr/sbin/diskutil', ['info', '-plist', root], opts);
@@ -99,4 +104,4 @@ function verified(serial, version, report) {
     !!report.build && report.build.replace(/^v/, '') === version.replace(/^v/, '');
 }
 
-module.exports = { serialFor, windowsScript, linuxId, macId, readId, eligible, verified };
+module.exports = { serialFor, powerShell, windowsScript, linuxId, macId, readId, eligible, verified };

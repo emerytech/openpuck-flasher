@@ -5,6 +5,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 const usb = require('./target.cjs');
+const store = require('./store.cjs');
 const PIN = Object.freeze({ name: 'OpenPuck-0.9.40-standard.uf2', sha: 'ee2de6a415f87cacc2999893fd7803462a6d76f1ad4acbcd7962f0115575f478', url: 'https://github.com/emerytech/openpuck/releases/download/0.9.40/OpenPuck-0.9.40-standard.uf2' });
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
@@ -30,7 +31,8 @@ function parseLinuxMounts(text) {
 }
 async function mountRoots(platform = process.platform) {
   if (platform === 'win32') {
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_LogicalDisk | Where-Object {$_.DriveType -eq 2} | Select-Object -ExpandProperty DeviceID'], { timeout: 8000, windowsHide: true });
+    if (store.packaged) return store.list();
+    const { stdout } = await run(usb.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_LogicalDisk | Where-Object {$_.DriveType -eq 2} | Select-Object -ExpandProperty DeviceID'], { timeout: 8000, windowsHide: true });
     return stdout.trim().split(/\r?\n/).filter(x => /^[A-Z]:$/i.test(x)).map(x => x + '\\');
   }
   if (platform === 'darwin') return (await fs.readdir('/Volumes')).map(x => path.join('/Volumes', x));

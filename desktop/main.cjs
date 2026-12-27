@@ -4,11 +4,13 @@ const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const core = require('./core.cjs');
 const target = require('./target.cjs');
+const store = require('./store.cjs');
+if (store.packaged) store.setup(app);
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let win, localFile, hidSelection, pairing = false, busy = false, scanning = false;
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-let state = { boards: [], phase: 'idle', progress: 0, count: 0, log: [], auto: false, mode: 'latest', selected: '', platform: process.platform, version: app.getVersion() };
+let state = { store: store.packaged, boards: [], phase: 'idle', progress: 0, count: 0, log: [], auto: false, mode: 'latest', selected: '', platform: process.platform, version: app.getVersion() };
 const attempted = new Set();
 const uiURL = pathToFileURL(path.join(__dirname, 'ui/index.html')).href;
 function emit() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
@@ -93,6 +95,7 @@ function handle(channel, fn) {
   });
 }
 if (primaryInstance) app.whenReady().then(() => {
+  const protection = store.packaged ? store.protection(require('electron').safeStorage) : null;
   const ses = session.defaultSession;
   const trusted = details => details.requestingUrl?.startsWith(uiURL) || ['file://', 'file:///'].includes(details.securityOrigin);
   ses.setPermissionCheckHandler((contents, permission, origin, details) => contents === win?.webContents && ['usb', 'hid'].includes(permission) && trusted(details));
@@ -129,10 +132,11 @@ if (primaryInstance) app.whenReady().then(() => {
   win.webContents.on('will-navigate', (event, url) => { if (url !== uiURL) event.preventDefault(); });
   win.on('close', event => { if (busy || pairing) { event.preventDefault(); log('Wait for the firmware operation to finish before closing.'); } });
   handle('get-state', () => state);
+  if (store.packaged) handle('privacy', () => fs.readFile(path.join(__dirname, '../docs/STORE-PRIVACY.md'), 'utf8'));
   handle('hid-selection', () => hidSelection);
   handle('pending-swap', async request => {
     if (!pairing) throw new Error('Pairing is not active.');
-    return require('./swap.cjs').pending(path.join(app.getPath('userData'), 'pairing-backups'), request);
+    return require('./swap.cjs').pending(path.join(app.getPath('userData'), 'pairing-backups'), request, protection);
   });
   handle('pair-backup', async data => {
     if (!pairing) throw new Error('Pairing is not active.');
@@ -140,7 +144,9 @@ if (primaryInstance) app.whenReady().then(() => {
     if (json.length > 20000) throw new Error('Invalid pairing backup.');
     const folder = path.join(app.getPath('userData'), 'pairing-backups');
     await fs.mkdir(folder, {recursive:true});
-    await fs.writeFile(path.join(folder, Date.now() + '.json'), json, {flag:'wx',mode:0o600});
+    const bytes = protection ? await protection.encode(json) : json;
+    const name = Date.now() + (protection ? '.encrypted' : '.json');
+    await fs.writeFile(path.join(folder, name), bytes, {flag:'wx',mode:0o600,flush:true});
     log('Saved original pairing records locally before pairing.');
   });
   handle('pair-lock', value => { if (busy) throw new Error('A flash is in progress.'); pairing = value === true; state.auto = false; emit(); });
