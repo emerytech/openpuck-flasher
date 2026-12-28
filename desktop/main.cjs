@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, clipboard, session } = require('electron');
+const { app, shell, BrowserWindow, ipcMain, dialog, clipboard, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
@@ -166,6 +166,23 @@ if (primaryInstance) app.whenReady().then(() => {
   handle('probe-report', result => { if (challenge && challenge.id === result.id) challenge.finish(result.report); });
   handle('inspect-log', text => { if (typeof text === 'string' && text.length <= 2000) log('Inspect: ' + text); });
   handle('copy-log', () => clipboard.writeText(state.log.map(x => `${x.time} ${x.message}`).join('\n')));
+  // Independent from receiver firmware. Store installs use Store updates.
+  const updates = require('./utility-update.cjs');
+  let available, checking;
+  handle('check-utility', () => {
+    if (process.windowsStore || require('../package.json').couchsideStore) return { store: true };
+    if (!checking) {
+      checking = updates.check(app.getVersion()).then(version => {
+        available = version;
+        return { version };
+      }).finally(() => { checking = null; });
+    }
+    return checking;
+  });
+  handle('open-utility', async () => {
+    if (!available) throw Error('No utility update available.');
+    await shell.openExternal(updates.releasePage(available));
+  });
   handle('latest-release', async () => {
     const response = await fetch('https://api.github.com/repos/emerytech/openpuck/releases/latest', { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Couchside-OpenPuck-Flasher' } });
     if (!response.ok) throw new Error(`Release check failed (${response.status}).`);

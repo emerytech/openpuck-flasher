@@ -10,7 +10,7 @@
     "test": "node --test test/*.test.cjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --publish never",
-    "test:ui": "node test/ui-smoke.cjs",
+    "test:ui": "node test/ui-smoke.cjs && node test/update-ui.cjs",
     "test:inspect": "node test/inspect-ui.cjs",
     "test:pairing": "node test/pairing-ui.cjs",
     "test:advanced": "node test/advanced-ui.cjs"
@@ -96,5 +96,8 @@
     },
     "icon": "desktop/assets/icon.png"
   },
-  "desktopName": "com.ets3d.openpuckflasher.preview.desktop"
+  "desktopName": "com.ets3d.openpuckflasher.preview.desktop",
+  "dependencies": {
+    "semver": "7.8.6"
+  }
 }

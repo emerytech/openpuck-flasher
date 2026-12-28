@@ -140,7 +140,15 @@
       finally{if(locked)await window.flasher.pairLock(false).catch(()=>{});setBusy(false);}
     };
     root.advancedPairing.attach({cleanup,setBusy,transport,blocked:()=>busy||transport.blocked()});
-    return { get busy(){return busy;}, disconnected(){if(!busy){cleanup();if(!paired)status('Connect the puck to pair a USB controller.');}} };
+    return {
+      get busy(){ return busy; },
+      connected(){
+        if (!busy && !prepared && !paired) status('Close Steam, plug in your controller with a USB data cable, then choose Find USB controller.');
+      },
+      disconnected(){
+        if (!busy) { cleanup(); if (!paired) status('Connect the puck to pair a USB controller.'); }
+      }
+    };
   }
   const api={bonds,plan,command,readController,writeSetting,attach,serial,serialBytes,equal,keyName,sameTable};
   if(typeof module!=='undefined')module.exports=api;else root.puckPairing=api;

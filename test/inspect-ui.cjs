@@ -30,6 +30,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
     await page.waitForFunction(()=>document.querySelector('#build').textContent==='0.9.40', {}, {timeout:5000}).catch(async e=>{console.log(await page.locator('#inspect-message').textContent());console.log(await page.evaluate(()=>window.simulatedCommands));throw e;});
     assert.equal(await page.locator('#serial').textContent(),'FXB99602ABCDE');
     assert.equal(await page.locator('#rate').textContent(),'90');
+    assert.match(await page.locator('#pair-detail').textContent(), /Find USB controller/);
     await page.locator('#test').click();
     await page.waitForFunction(()=>document.querySelector('#test-result').textContent.includes('USB status: passed'),{},{timeout:15000});
     await page.locator('#check-update').click();

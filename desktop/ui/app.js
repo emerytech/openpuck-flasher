@@ -37,7 +37,7 @@ function render(s) {
   $('flash-error').hidden = !s.error; $('flash-error').textContent = s.error || '';
   $('scan-error').hidden = !s.scanError; $('scan-error').textContent = s.scanError || '';
   $('count').textContent = s.count;
-  $('version').textContent = 'PREVIEW ' + s.version;
+  $('version').textContent = 'UTILITY ' + s.version;
   $('platform').textContent = ({darwin:'macOS',win32:'Windows',linux:'Linux'})[s.platform] || s.platform;
   $('log').textContent = s.log.map(x => `${x.time}  ${x.message}`).join('\n') || 'Waiting for your first connection.';
   $('log').scrollTop = $('log').scrollHeight;
@@ -52,3 +52,36 @@ $('flash').onclick = () => window.flasher.flash(currentState.selected).catch(mes
 $('copy').onclick = async () => { try { await window.flasher.copyLog(); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy log', 1500); } catch(e) { message(e); } };
 window.flasher.subscribe(render);
 window.flasher.state().then(render).catch(message);
+
+// Separate from the scan/render loop so connecting a receiver never triggers
+// an app update request or resets the notification.
+async function checkUtility() {
+  const check = $('check-utility');
+  const status = $('utility-status');
+  check.disabled = true;
+  status.textContent = 'Checking…';
+  try {
+    const result = await window.flasher.checkUtility();
+    if (result.store) {
+      $('utility-update').hidden = true;
+      return;
+    }
+    const available = Boolean(result.version);
+    status.textContent = available ? 'Utility ' + result.version + ' available' : 'Up to date';
+    $('open-utility').hidden = !available;
+    check.textContent = 'Check for utility updates';
+    check.hidden = available;
+  } catch {
+    status.textContent = 'Check unavailable';
+    check.textContent = 'Retry utility check';
+  } finally {
+    check.disabled = false;
+  }
+}
+$('check-utility').onclick = checkUtility;
+$('open-utility').onclick = async () => {
+  try { await window.flasher.openUtility(); }
+  catch { $('utility-status').textContent = 'Couldn’t open browser'; }
+};
+$('utility-update').hidden = false;
+checkUtility();
